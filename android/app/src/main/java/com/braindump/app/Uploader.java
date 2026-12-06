@@ -76,7 +76,7 @@ final class Uploader {
         // 3. organize now; if this fails the app retries pending entries when opened
         try {
             HttpURLConnection fn = open(base + "/functions/v1/process-entry", token, anon, "application/json");
-            fn.setReadTimeout(90000);
+            fn.setReadTimeout(130000); // longer than process-entry's 110 s Gemini timeout
             write(fn, new JSONObject().put("entry_id", id));
             fn.getResponseCode();
             fn.disconnect();

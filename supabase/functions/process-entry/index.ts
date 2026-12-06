@@ -154,6 +154,8 @@ Rules:
 - ${lang}`
 }
 
+const GEMINI_TIMEOUT_MS = 110_000
+
 async function callGemini(apiKey: string, model: string, language: string, context: string, parts: unknown[]) {
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt(language) }] },
@@ -166,11 +168,24 @@ async function callGemini(apiKey: string, model: string, language: string, conte
     generationConfig: { responseMimeType: 'application/json', responseSchema, temperature: 0.2 },
   }
 
-  const res = await fetch(`${GEMINI_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify(body),
-  })
+  // Give up well before the platform's wall-clock limit (150 s on the free plan) kills the function,
+  // so the entry gets a readable error instead of staying "processing".
+  const started = Date.now()
+  let res: Response
+  try {
+    res = await fetch(`${GEMINI_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+    })
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new Error(`Gemini (${model}) didn't answer within ${GEMINI_TIMEOUT_MS / 1000} s. Try a faster model in Settings.`)
+    }
+    throw e
+  }
+  console.log(`gemini ${model}: HTTP ${res.status} after ${Date.now() - started} ms`)
   if (!res.ok) {
     const err = await res.text()
     let msg = err.slice(0, 300)
@@ -362,7 +377,8 @@ async function processEntry(db: SupabaseClient, entryId: string) {
       await db.storage.from('captures').remove([entry.audio_path])
       update.audio_path = null
     }
-    await db.from('entries').update(update).eq('id', entry.id)
+    const { error: saveErr } = await db.from('entries').update(update).eq('id', entry.id)
+    if (saveErr) throw new Error(`Could not save the result: ${saveErr.message}`)
     return { status: update.status, summary: update.summary }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
