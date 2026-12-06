@@ -8,6 +8,8 @@ import Auth from './components/Auth'
 import Capture from './components/Capture'
 import { CategoryList, History } from './components/ItemTree'
 import SettingsView from './components/SettingsView'
+import { Icon, Logo, type IconName } from './components/icons'
+import { Spinner, ToastProvider } from './components/ui'
 
 type Tab = 'dump' | Category | 'history' | 'settings'
 
@@ -27,9 +29,17 @@ export default function App() {
   }, [])
 
   if (!configured) return <main className="auth"><p className="error">{strings('auto').notConfigured}</p></main>
-  if (session === undefined) return <main className="auth" />
+  if (session === undefined) return <Splash />
   if (!session) return <Auth />
-  return <Home key={session.user.id} userId={session.user.id} email={session.user.email ?? ''} />
+  return (
+    <ToastProvider>
+      <Home key={session.user.id} userId={session.user.id} email={session.user.email ?? ''} />
+    </ToastProvider>
+  )
+}
+
+function Splash() {
+  return <main className="auth splash"><Logo size={72} /><Spinner size={24} /></main>
 }
 
 function Home({ userId, email }: { userId: string; email: string }) {
@@ -43,12 +53,12 @@ function Home({ userId, email }: { userId: string; email: string }) {
   const reviews = data.entries.filter((e) => e.status === 'needs_review').length
   const count = (c: Category) => data.items.filter((i) => i.category === c && i.status === 'open').length
 
-  const tabs: { id: Tab; label: string; icon: string; badge?: number }[] = [
-    { id: 'dump', label: t.dump, icon: '✎', badge: reviews },
-    { id: 'task', label: t.tasks, icon: '☐', badge: count('task') },
-    { id: 'idea', label: t.ideas, icon: '💡', badge: count('idea') },
-    { id: 'other', label: t.others, icon: '◇', badge: count('other') },
-    { id: 'history', label: t.history, icon: '↺' },
+  const tabs: { id: Tab; label: string; icon: IconName; badge?: number }[] = [
+    { id: 'dump', label: t.dump, icon: 'dump', badge: reviews },
+    { id: 'task', label: t.tasks, icon: 'task', badge: count('task') },
+    { id: 'idea', label: t.ideas, icon: 'idea', badge: count('idea') },
+    { id: 'other', label: t.others, icon: 'other', badge: count('other') },
+    { id: 'history', label: t.history, icon: 'history' },
   ]
 
   return (
@@ -56,10 +66,11 @@ function Home({ userId, email }: { userId: string; email: string }) {
       <header>
         <h1>{current === 'settings' ? t.settings : tabs.find((x) => x.id === current)?.label}</h1>
         <button className="icon" aria-label={t.settings} onClick={() => setCurrent(current === 'settings' ? 'dump' : 'settings')}>
-          {current === 'settings' ? '×' : '⚙'}
+          <Icon name={current === 'settings' ? 'close' : 'settings'} size={24} />
         </button>
       </header>
       <main>
+        {!data.loaded && <div className="loading"><Spinner size={24} /></div>}
         {current === 'dump' && <Capture data={data} t={t} autoRecord={voice} />}
         {(current === 'task' || current === 'idea' || current === 'other') && <CategoryList category={current} data={data} t={t} />}
         {current === 'history' && <History data={data} t={t} />}
@@ -67,8 +78,8 @@ function Home({ userId, email }: { userId: string; email: string }) {
       </main>
       <nav>
         {tabs.map((x) => (
-          <button key={x.id} className={current === x.id ? 'active' : ''} onClick={() => setCurrent(x.id)}>
-            <span className="nav-icon">{x.icon}</span>
+          <button key={x.id} className={current === x.id ? 'active' : ''} onClick={() => setCurrent(x.id)} aria-current={current === x.id ? 'page' : undefined}>
+            <span className="nav-icon"><Icon name={x.icon} size={22} /></span>
             <span>{x.label}</span>
             {!!x.badge && <span className={`badge ${x.id === 'dump' ? 'alert' : ''}`}>{x.badge}</span>}
           </button>

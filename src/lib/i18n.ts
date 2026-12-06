@@ -15,6 +15,15 @@ const en = {
   model: 'Gemini model', apiKey: 'Gemini API key', apiKeyHint: 'Free at aistudio.google.com/apikey. Leave empty to use the shared server key.',
   loadModels: 'Load available models', saved: 'Saved', notConfigured: 'Supabase is not configured. Copy .env.example to .env and fill it in.',
   offline: 'Offline: will send when back online', deleteConfirm: 'Tap again to delete',
+  confirmPassword: 'Confirm password', passwordsDontMatch: "Passwords don't match", passwordHint: 'At least 6 characters',
+  showPassword: 'Show password', hidePassword: 'Hide password', welcome: 'Dump your thoughts. AI organizes them.',
+  checkEmailTitle: 'Confirm your email', checkEmailBody: 'We sent a link to {email}. Open it, then come back and sign in.',
+  backToSignIn: 'Back to sign in', loading: 'Loading…',
+  markedDone: 'Marked as done', markedDropped: 'Given up', reopened: 'Reopened', undo: 'Undo', deleted: 'Deleted',
+  detailAdded: 'Detail added', sendingAudio: 'Sending recording…', sent: 'Sent, organizing…', modelsLoaded: '{n} models available',
+  errInvalidLogin: 'Wrong email or password.', errNotConfirmed: 'Confirm your email before signing in.',
+  errAlreadyRegistered: 'An account with this email already exists. Sign in instead.', errRateLimit: 'Too many attempts. Wait a minute and try again.',
+  errWeakPassword: 'Password is too weak: use at least 6 characters.', errNetwork: 'No connection. Check your internet and try again.',
 }
 
 const pt: typeof en = {
@@ -34,6 +43,15 @@ const pt: typeof en = {
   model: 'Modelo Gemini', apiKey: 'Chave da API Gemini', apiKeyHint: 'Grátis em aistudio.google.com/apikey. Deixe vazio para usar a chave compartilhada do servidor.',
   loadModels: 'Carregar modelos disponíveis', saved: 'Salvo', notConfigured: 'Supabase não configurado. Copie .env.example para .env e preencha.',
   offline: 'Offline: será enviado quando voltar a conexão', deleteConfirm: 'Toque de novo para excluir',
+  confirmPassword: 'Confirmar senha', passwordsDontMatch: 'As senhas não coincidem', passwordHint: 'Pelo menos 6 caracteres',
+  showPassword: 'Mostrar senha', hidePassword: 'Ocultar senha', welcome: 'Despeje seus pensamentos. A IA organiza.',
+  checkEmailTitle: 'Confirme seu e-mail', checkEmailBody: 'Enviamos um link para {email}. Abra-o e depois volte aqui para entrar.',
+  backToSignIn: 'Voltar para entrar', loading: 'Carregando…',
+  markedDone: 'Marcado como feito', markedDropped: 'Desistido', reopened: 'Reaberto', undo: 'Desfazer', deleted: 'Excluído',
+  detailAdded: 'Detalhe adicionado', sendingAudio: 'Enviando gravação…', sent: 'Enviado, organizando…', modelsLoaded: '{n} modelos disponíveis',
+  errInvalidLogin: 'E-mail ou senha incorretos.', errNotConfirmed: 'Confirme seu e-mail antes de entrar.',
+  errAlreadyRegistered: 'Já existe uma conta com este e-mail. Entre em vez disso.', errRateLimit: 'Muitas tentativas. Espere um minuto e tente de novo.',
+  errWeakPassword: 'Senha fraca: use pelo menos 6 caracteres.', errNetwork: 'Sem conexão. Verifique a internet e tente de novo.',
 }
 
 export type Strings = typeof en
@@ -49,3 +67,18 @@ export const LANGUAGE_OPTIONS = [
   { value: 'en', label: 'English' },
   { value: 'es', label: 'Español' },
 ]
+
+/** Turns Supabase auth errors into friendly, translated messages. */
+export function authError(t: Strings, message: string): string {
+  const m = message.toLowerCase()
+  if (m.includes('invalid login')) return t.errInvalidLogin
+  if (m.includes('not confirmed')) return t.errNotConfirmed
+  if (m.includes('already registered') || m.includes('already exists')) return t.errAlreadyRegistered
+  if (m.includes('rate limit') || m.includes('too many')) return t.errRateLimit
+  if (m.includes('password')) return t.errWeakPassword
+  if (m.includes('fetch') || m.includes('network')) return t.errNetwork
+  return message
+}
+
+export const fill = (text: string, vars: Record<string, string | number>) =>
+  text.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''))

@@ -3,10 +3,14 @@ import type { Data } from '../lib/useData'
 import type { Strings } from '../lib/i18n'
 import type { Entry } from '../lib/types'
 import { Recorder } from '../lib/audio'
+import { Icon } from './icons'
+import { Button, Spinner, useToast } from './ui'
 
 export default function Capture({ data, t, autoRecord }: { data: Data; t: Strings; autoRecord?: boolean }) {
   const [text, setText] = useState('')
   const [recording, setRecording] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const toast = useToast()
   const [error, setError] = useState<string | null>(null)
   const recorder = useRef<Recorder | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -34,11 +38,15 @@ export default function Capture({ data, t, autoRecord }: { data: Data; t: String
       return
     }
     setRecording(false)
+    setUploading(true)
     try {
       const audio = await recorder.current!.stop()
       await data.dumpAudio(audio)
+      toast(t.sent)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setUploading(false)
     }
   }
 
@@ -50,24 +58,26 @@ export default function Capture({ data, t, autoRecord }: { data: Data; t: String
       <div className={`composer ${recording ? 'is-recording' : ''}`}>
         <textarea
           ref={area}
-          autoFocus
+          // Only grab focus with a mouse/keyboard; on phones it would pop the keyboard over the app.
+          autoFocus={matchMedia('(pointer: fine)').matches}
           rows={4}
-          placeholder={recording ? t.recording : t.placeholder}
+          placeholder={recording ? t.recording : uploading ? t.sendingAudio : t.placeholder}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send() }}
-          disabled={recording}
+          disabled={recording || uploading}
         />
         <div className="composer-actions">
-          <button className={`mic ${recording ? 'on' : ''}`} onClick={toggleRecord} aria-label={recording ? t.recording : t.record} title={t.record}>
-            {recording ? <span className="pulse" /> : <MicIcon />}
+          <button className={`mic ${recording ? 'on' : ''}`} onClick={toggleRecord} disabled={uploading}
+            aria-label={recording ? t.recording : uploading ? t.sendingAudio : t.record} title={t.record}>
+            {recording ? <span className="pulse" /> : uploading ? <Spinner size={22} /> : <Icon name="mic" size={26} />}
           </button>
           {recording
             ? <button className="ghost" onClick={() => { recorder.current?.cancel(); setRecording(false) }}>{t.cancel}</button>
-            : <button className="primary" onClick={send} disabled={!text.trim()}>{t.send}</button>}
+            : <button className="primary send" onClick={send} disabled={!text.trim() || uploading}>{t.send}<Icon name="send" size={18} /></button>}
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="form-error" role="alert"><Icon name="alert" size={18} />{error}</p>}
       {data.outbox.length > 0 && <p className="note">{t.offline} ({data.outbox.length})</p>}
 
       {reviews.map((e) => <ReviewCard key={e.id} entry={e} data={data} t={t} />)}
@@ -76,13 +86,15 @@ export default function Capture({ data, t, autoRecord }: { data: Data; t: String
       <ul className="entries">
         {recent.map((e) => (
           <li key={e.id} className={`entry ${e.status}`}>
-            <p className="raw">{e.raw_text ?? '🎤'}</p>
+            <p className="raw">{e.raw_text ?? <span className="audio-tag"><Icon name="mic" size={14} />{t.record}</span>}</p>
             <p className="result">
-              {e.status === 'done' && <>✓ {e.summary}</>}
-              {(e.status === 'pending' || e.status === 'processing') && <span className="muted">{e.status === 'pending' ? t.pending : t.processing}</span>}
+              {e.status === 'done' && <><Icon name="check" size={16} /> {e.summary}</>}
+              {(e.status === 'pending' || e.status === 'processing') && (
+                <span className="muted working"><Spinner size={14} />{e.status === 'pending' ? t.pending : t.processing}</span>
+              )}
               {e.status === 'error' && (
                 <>
-                  <span className="error">{t.failed}: {e.error}</span>{' '}
+                  <span className="error"><Icon name="alert" size={16} /> {t.failed}: {e.error}</span>{' '}
                   <button className="link" onClick={() => data.process(e.id)}>{t.retry}</button>
                 </>
               )}
@@ -95,6 +107,13 @@ export default function Capture({ data, t, autoRecord }: { data: Data; t: String
 }
 
 function ReviewCard({ entry, data, t }: { entry: Entry; data: Data; t: Strings }) {
+  const [picked, setPicked] = useState<number | null>(null)
+  const toast = useToast()
+  async function pick(i: number) {
+    setPicked(i)
+    try { await data.choose(entry.id, i); toast(entry.review!.options[i].label) }
+    catch (e) { toast(e instanceof Error ? e.message : String(e), { kind: 'error' }); setPicked(null) }
+  }
   return (
     <div className="review">
       <p className="label">{t.needsYou}</p>
@@ -102,18 +121,10 @@ function ReviewCard({ entry, data, t }: { entry: Entry; data: Data; t: Strings }
       <p className="question">{entry.review?.question}</p>
       <div className="options">
         {entry.review?.options.map((o, i) => (
-          <button key={i} onClick={() => data.choose(entry.id, i)}>{o.label}</button>
+          <Button key={i} loading={picked === i} disabled={picked !== null} onClick={() => pick(i)}>{o.label}</Button>
         ))}
-        <button className="ghost" onClick={() => data.deleteEntry(entry.id)}>{t.discard}</button>
+        <button className="ghost" disabled={picked !== null} onClick={() => data.deleteEntry(entry.id)}>{t.discard}</button>
       </div>
     </div>
-  )
-}
-
-function MicIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-    </svg>
   )
 }
