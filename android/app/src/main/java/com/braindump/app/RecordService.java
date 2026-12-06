@@ -152,13 +152,17 @@ public class RecordService extends Service {
     }
 
     private void finishWith(State end) {
-        state = end;
-        DumpWidget.updateAll(this);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+        showResult(this, end);
+    }
+
+    /** Shows a final state on the widget for a moment, then goes back to idle. */
+    static void showResult(Context ctx, State end) {
+        state = end;
+        final Context app = ctx.getApplicationContext();
+        DumpWidget.updateAll(app);
         if (end != State.IDLE) {
-            // Show the result on the widget for a moment, then go back to idle.
-            final Context app = getApplicationContext();
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 if (state == end) {
                     state = State.IDLE;

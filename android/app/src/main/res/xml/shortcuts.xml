@@ -10,4 +10,14 @@
             android:targetClass="com.braindump.app.QuickRecordActivity"
             android:targetPackage="com.braindump.app" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_text"
+        android:shortcutId="text_dump"
+        android:shortcutShortLabel="@string/shortcut_text">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.braindump.app.QuickTextActivity"
+            android:targetPackage="com.braindump.app" />
+    </shortcut>
 </shortcuts>

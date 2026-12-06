@@ -13,7 +13,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/** Sends finished recordings to Supabase: storage upload, entry row, then asks the organizer to process it. */
+/**
+ * Sends queued dumps to Supabase, then asks the organizer to process them.
+ * Voice dumps are {@code <id>.wav} files (storage upload + entry row), typed dumps are {@code <id>.txt} (entry row only).
+ */
 final class Uploader {
     private Uploader() {}
 
@@ -29,15 +32,24 @@ final class Uploader {
         new Thread(() -> flushPending(app)).start();
     }
 
-    /** Uploads every queued recording, oldest first. Returns false if any is still waiting. */
+    /** Queues a typed dump; send it with {@link #flushPending}. */
+    static void queueText(Context ctx, String text) throws Exception {
+        File f = new File(pendingDir(ctx), java.util.UUID.randomUUID() + ".txt");
+        try (OutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** Uploads every queued dump, oldest first. Returns false if any is still waiting. */
     static synchronized boolean flushPending(Context ctx) {
         if (!SessionStore.isSignedIn(ctx)) return false;
-        File[] files = pendingDir(ctx).listFiles((d, name) -> name.endsWith(".wav"));
+        File[] files = pendingDir(ctx).listFiles((d, name) -> name.endsWith(".wav") || name.endsWith(".txt"));
         if (files == null) return true;
         Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
         for (File f : files) {
             try {
-                upload(ctx, f);
+                if (f.getName().endsWith(".txt")) sendText(ctx, f);
+                else upload(ctx, f);
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
             } catch (Exception e) {
@@ -73,7 +85,31 @@ final class Uploader {
         write(ins, new JSONObject().put("id", id).put("audio_path", path));
         check(ins, "save");
 
-        // 3. organize now; if this fails the app retries pending entries when opened
+        organize(base, token, anon, id);
+    }
+
+    private static void sendText(Context ctx, File file) throws Exception {
+        String id = file.getName().replace(".txt", "");
+        String base = SessionStore.url(ctx);
+        String anon = SessionStore.anonKey(ctx);
+        String token = SessionStore.accessToken(ctx);
+        if (base == null || SessionStore.userId(ctx) == null) throw new IllegalStateException("Not signed in");
+        byte[] bytes = new byte[(int) file.length()];
+        try (InputStream in = new FileInputStream(file)) {
+            int off = 0, n;
+            while (off < bytes.length && (n = in.read(bytes, off, bytes.length - off)) > 0) off += n;
+        }
+
+        HttpURLConnection ins = open(base + "/rest/v1/entries", token, anon, "application/json");
+        ins.setRequestProperty("Prefer", "resolution=ignore-duplicates,return=minimal");
+        write(ins, new JSONObject().put("id", id).put("raw_text", new String(bytes, StandardCharsets.UTF_8)));
+        check(ins, "save");
+
+        organize(base, token, anon, id);
+    }
+
+    /** Organize now; if this fails the app retries pending entries when opened. */
+    private static void organize(String base, String token, String anon, String id) {
         try {
             HttpURLConnection fn = open(base + "/functions/v1/process-entry", token, anon, "application/json");
             fn.setReadTimeout(130000); // longer than process-entry's 110 s Gemini timeout
