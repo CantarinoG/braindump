@@ -1,0 +1,408 @@
+// Organizes a raw capture (text or voice) into tasks / ideas / others using Gemini.
+//
+// POST { entry_id }                     -> process a pending entry
+// POST { entry_id, choose: <index> }    -> apply the option the user picked for an entry in review
+// POST { list_models: true }            -> Gemini models usable with the caller's key (for Settings)
+//
+// Runs with the caller's JWT, so row level security scopes every read and write to that user.
+
+import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
+import { encodeBase64 } from 'jsr:@std/encoding@1/base64'
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+// ---------- types ----------
+
+type ActionType = 'create' | 'add_detail' | 'complete' | 'drop' | 'reopen' | 'update'
+
+// What Gemini returns: items are referenced by short refs ("i12") or by temp ids of items created in the same answer.
+interface AiAction {
+  type: ActionType
+  ref?: string | null
+  temp_id?: string | null
+  parent_ref?: string | null
+  category?: 'task' | 'idea' | 'other' | null
+  title?: string | null
+  description?: string | null
+  detail?: string | null
+}
+
+// Stored and applied form: refs replaced by real ids.
+interface Action {
+  type: ActionType
+  item_id?: string | null
+  temp_id?: string | null
+  parent_id?: string | null // real id, or "temp:<temp_id>"
+  category?: 'task' | 'idea' | 'other' | null
+  title?: string | null
+  description?: string | null
+  detail?: string | null
+}
+
+interface Review {
+  question: string
+  options: { label: string; actions: Action[] }[]
+}
+
+interface AiResult {
+  transcript: string
+  summary: string
+  confident: boolean
+  actions: AiAction[]
+  review?: { question: string; options: { label: string; actions: AiAction[] }[] } | null
+}
+
+interface ItemRow {
+  id: string
+  parent_id: string | null
+  category: string
+  title: string
+  description: string | null
+  status: string
+  completed_at: string | null
+}
+
+// ---------- Gemini ----------
+
+const LANGUAGES: Record<string, string> = {
+  'pt-BR': 'Brazilian Portuguese',
+  en: 'English',
+  es: 'Spanish',
+}
+
+const actionSchema = {
+  type: 'OBJECT',
+  required: ['type'],
+  properties: {
+    type: { type: 'STRING', enum: ['create', 'add_detail', 'complete', 'drop', 'reopen', 'update'] },
+    ref: { type: 'STRING', nullable: true, description: 'Existing item ref (e.g. "i3") or a temp_id created earlier in this answer' },
+    temp_id: { type: 'STRING', nullable: true, description: 'For create: an id like "new1" so later actions can reference this new item' },
+    parent_ref: { type: 'STRING', nullable: true, description: 'For create: ref or temp_id of the macro item this belongs under' },
+    category: { type: 'STRING', enum: ['task', 'idea', 'other'], nullable: true },
+    title: { type: 'STRING', nullable: true },
+    description: { type: 'STRING', nullable: true },
+    detail: { type: 'STRING', nullable: true },
+  },
+}
+
+const responseSchema = {
+  type: 'OBJECT',
+  required: ['transcript', 'summary', 'confident', 'actions'],
+  properties: {
+    transcript: { type: 'STRING' },
+    summary: { type: 'STRING' },
+    confident: { type: 'BOOLEAN' },
+    actions: { type: 'ARRAY', items: actionSchema },
+    review: {
+      type: 'OBJECT',
+      nullable: true,
+      required: ['question', 'options'],
+      properties: {
+        question: { type: 'STRING' },
+        options: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            required: ['label', 'actions'],
+            properties: { label: { type: 'STRING' }, actions: { type: 'ARRAY', items: actionSchema } },
+          },
+        },
+      },
+    },
+  },
+}
+
+function systemPrompt(language: string) {
+  const lang = LANGUAGES[language]
+    ? `Write every title, description, detail, summary, question and label in ${LANGUAGES[language]}, translating if needed.`
+    : 'Write titles, descriptions, details, summary, question and labels in the same language the user used.'
+
+  return `You are the organizer behind "braindump", a zero-friction note app. The user dumps quick, messy thoughts (typed or spoken). You turn each dump into clean, organized changes to their list of items.
+
+Categories:
+- task: something the user has to do; it can be finished (groceries, call the bank, renew passport).
+- idea: something the user might create, build or pursue (a game, a business, a blog post, a trip plan).
+- other: anything else worth keeping (facts, things to remember, reflections, recommendations, quotes).
+
+Actions you can take:
+- create: a new item. Give category, a short clear title (max ~60 chars; tasks start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Use parent_ref to nest it under an existing macro item when it is clearly a part or step of that item (e.g. a sub-task of a project). Give temp_id if a later action in this answer refers to it.
+- add_detail: the user remembered more about an existing item. Set ref and write the detail as one concise, reworded sentence.
+- complete: the user says an item is finished/done/achieved. Set ref.
+- drop: the user gave up / cancelled / won't do it anymore. Set ref.
+- reopen: a done or dropped item is relevant again. Set ref.
+- update: rename or rewrite an existing item when the user explicitly corrects it. Set ref plus new title and/or description.
+
+Rules:
+- Strongly prefer attaching new information to an existing related item (add_detail) over creating duplicates. Match by meaning, not by exact words; the user's wording will vary.
+- One dump can contain several thoughts: return one action per thought, in order.
+- Never invent facts the user did not say. Remove filler ("oh yeah", "hmm", swearing) and fix grammar.
+- Done/dropped items listed as history can still be referenced (e.g. reopen, or add a detail after the fact).
+- If you are NOT confident (it is unclear which item it refers to, whether it is new or a detail, or whether something was really finished), set confident=false, return actions=[] and fill review with a short question and 2-4 options. Each option is a short label plus the complete list of actions to apply if picked. Include "create as new" style options when relevant.
+- If confident, set review to null.
+- summary: one short line saying what you did, e.g. "Added 'buy chips' to Groceries".
+- transcript: if the input is audio, a faithful transcription of it; if text, repeat the text.
+- ${lang}`
+}
+
+async function callGemini(apiKey: string, model: string, language: string, context: string, parts: unknown[]) {
+  const body = {
+    systemInstruction: { parts: [{ text: systemPrompt(language) }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: `Current items (ref | category | status | title | description | parent):\n${context}\n\nNew dump follows.` }, ...parts],
+      },
+    ],
+    generationConfig: { responseMimeType: 'application/json', responseSchema, temperature: 0.2 },
+  }
+
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const err = await res.text()
+    let msg = err.slice(0, 300)
+    try { msg = JSON.parse(err).error.message } catch { /* keep raw */ }
+    throw new Error(res.status === 429 ? `Gemini rate limit reached, will retry. (${msg})` : `Gemini error ${res.status}: ${msg}`)
+  }
+  const data = await res.json()
+  const text = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('')
+  if (!text) throw new Error(`Gemini returned no content (${data?.candidates?.[0]?.finishReason ?? 'unknown'})`)
+  return JSON.parse(text) as AiResult
+}
+
+// ---------- context + refs ----------
+
+async function loadItems(db: SupabaseClient) {
+  const since = new Date(Date.now() - 45 * 24 * 3600 * 1000).toISOString()
+  const { data, error } = await db
+    .from('items')
+    .select('id,parent_id,category,title,description,status,completed_at')
+    .or(`status.eq.open,completed_at.gte.${since}`)
+    .order('created_at', { ascending: true })
+    .limit(400)
+  if (error) throw error
+  return (data ?? []) as ItemRow[]
+}
+
+function buildContext(items: ItemRow[]) {
+  const refOf = new Map<string, string>()
+  const idOf = new Map<string, string>()
+  items.forEach((it, i) => {
+    refOf.set(it.id, `i${i + 1}`)
+    idOf.set(`i${i + 1}`, it.id)
+  })
+  const lines = items.map((it) => {
+    const desc = (it.description ?? '').replace(/\s+/g, ' ').slice(0, 160)
+    const parent = it.parent_id ? refOf.get(it.parent_id) ?? '' : ''
+    return `${refOf.get(it.id)} | ${it.category} | ${it.status} | ${it.title} | ${desc} | ${parent}`
+  })
+  return { context: lines.join('\n') || '(no items yet)', idOf }
+}
+
+function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): Action | null {
+  const resolve = (ref?: string | null) => {
+    if (!ref) return null
+    if (idOf.has(ref)) return idOf.get(ref)!
+    if (temps.has(ref)) return `temp:${ref}`
+    return null
+  }
+  if (a.type === 'create') {
+    if (!a.title || !a.category) return null
+    if (a.temp_id) temps.add(a.temp_id)
+    return { type: 'create', temp_id: a.temp_id ?? null, parent_id: resolve(a.parent_ref), category: a.category, title: a.title, description: a.description ?? null }
+  }
+  const itemId = resolve(a.ref)
+  if (!itemId) return null
+  if (a.type === 'add_detail' && !a.detail) return null
+  return { type: a.type, item_id: itemId, title: a.title ?? null, description: a.description ?? null, detail: a.detail ?? null }
+}
+
+function normalizeAll(actions: AiAction[], idOf: Map<string, string>) {
+  const temps = new Set<string>()
+  return actions.map((a) => normalize(a, idOf, temps)).filter((a): a is Action => a !== null)
+}
+
+// ---------- applying ----------
+
+async function applyActions(db: SupabaseClient, entryId: string, actions: Action[]) {
+  const temps = new Map<string, string>()
+  const real = (id?: string | null) => (id?.startsWith('temp:') ? temps.get(id.slice(5)) ?? null : id ?? null)
+  const now = new Date().toISOString()
+
+  for (const a of actions) {
+    const itemId = real(a.item_id)
+    let error
+    switch (a.type) {
+      case 'create': {
+        const res = await db
+          .from('items')
+          .insert({ category: a.category, title: a.title, description: a.description, parent_id: real(a.parent_id) })
+          .select('id')
+          .single()
+        error = res.error
+        if (res.data && a.temp_id) temps.set(a.temp_id, res.data.id)
+        break
+      }
+      case 'add_detail':
+        ;({ error } = await db.from('details').insert({ item_id: itemId, content: a.detail, entry_id: entryId }))
+        break
+      case 'complete':
+      case 'drop':
+        ;({ error } = await db.from('items').update({ status: a.type === 'complete' ? 'done' : 'dropped', completed_at: now }).eq('id', itemId))
+        break
+      case 'reopen':
+        ;({ error } = await db.from('items').update({ status: 'open', completed_at: null }).eq('id', itemId))
+        break
+      case 'update': {
+        const patch: Record<string, string> = {}
+        if (a.title) patch.title = a.title
+        if (a.description) patch.description = a.description
+        if (Object.keys(patch).length) ({ error } = await db.from('items').update(patch).eq('id', itemId))
+        break
+      }
+    }
+    if (error) throw error
+  }
+}
+
+// ---------- handlers ----------
+
+async function processEntry(db: SupabaseClient, entryId: string) {
+  // Claim the entry so two devices can't process it twice. Stale "processing" rows (crashed runs) can be reclaimed.
+  const stale = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+  const { data: claimed, error: claimErr } = await db
+    .from('entries')
+    .update({ status: 'processing', processed_at: new Date().toISOString() })
+    .eq('id', entryId)
+    .or(`status.in.(pending,error),and(status.eq.processing,processed_at.lt.${stale})`)
+    .select('*')
+  if (claimErr) throw claimErr
+  if (!claimed?.length) return { skipped: true }
+  const entry = claimed[0]
+
+  try {
+    const { data: settings } = await db.from('settings').select('language,model,gemini_api_key').maybeSingle()
+    const apiKey = settings?.gemini_api_key || Deno.env.get('GEMINI_API_KEY')
+    if (!apiKey) throw new Error('No Gemini API key: add yours in Settings.')
+    const model = settings?.model || Deno.env.get('GEMINI_MODEL') || 'gemini-flash-latest'
+    const language = settings?.language || 'auto'
+
+    const parts: unknown[] = []
+    if (entry.audio_path) {
+      const { data: blob, error } = await db.storage.from('captures').download(entry.audio_path)
+      if (error || !blob) throw new Error(`Could not load the recording: ${error?.message ?? 'missing'}`)
+      const mimeType = (blob.type || 'audio/webm').split(';')[0]
+      parts.push({ inlineData: { mimeType, data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) } })
+      if (entry.raw_text) parts.push({ text: `Typed together with the audio: ${entry.raw_text}` })
+    } else {
+      parts.push({ text: entry.raw_text ?? '' })
+    }
+
+    const items = await loadItems(db)
+    const { context, idOf } = buildContext(items)
+    const ai = await callGemini(apiKey, model, language, context, parts)
+
+    const actions = normalizeAll(ai.actions ?? [], idOf)
+    const reviewOptions = (ai.review?.options ?? [])
+      .map((o) => ({ label: o.label, actions: normalizeAll(o.actions ?? [], idOf) }))
+      .filter((o) => o.actions.length)
+
+    const needsReview = (!ai.confident || actions.length === 0) && reviewOptions.length > 0
+    const update: Record<string, unknown> = {
+      raw_text: entry.audio_path ? ai.transcript || entry.raw_text : entry.raw_text,
+      summary: ai.summary,
+      error: null,
+      attempts: (entry.attempts ?? 0) + 1,
+      processed_at: new Date().toISOString(),
+    }
+
+    if (needsReview) {
+      update.status = 'needs_review'
+      update.review = { question: ai.review!.question, options: reviewOptions } satisfies Review
+    } else if (actions.length) {
+      await applyActions(db, entry.id, actions)
+      update.status = 'done'
+    } else {
+      // Nothing usable came back: keep the thought instead of losing it.
+      await applyActions(db, entry.id, [{ type: 'create', category: 'other', title: (update.raw_text as string || 'Note').slice(0, 80), description: null }])
+      update.status = 'done'
+      update.summary = ai.summary || 'Saved as a note'
+    }
+
+    if (entry.audio_path) {
+      await db.storage.from('captures').remove([entry.audio_path])
+      update.audio_path = null
+    }
+    await db.from('entries').update(update).eq('id', entry.id)
+    return { status: update.status, summary: update.summary }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    await db.from('entries').update({ status: 'error', error: message, attempts: (entry.attempts ?? 0) + 1 }).eq('id', entry.id)
+    throw e
+  }
+}
+
+async function chooseOption(db: SupabaseClient, entryId: string, index: number) {
+  const { data: entry, error } = await db.from('entries').select('*').eq('id', entryId).eq('status', 'needs_review').maybeSingle()
+  if (error) throw error
+  if (!entry) return { skipped: true }
+  const option = (entry.review as Review | null)?.options?.[index]
+  if (!option) throw new Error('Invalid option')
+  // Mark first so a double click can't apply it twice.
+  const { data: locked } = await db.from('entries').update({ status: 'processing' }).eq('id', entryId).eq('status', 'needs_review').select('id')
+  if (!locked?.length) return { skipped: true }
+  try {
+    await applyActions(db, entryId, option.actions)
+  } catch (e) {
+    await db.from('entries').update({ status: 'needs_review' }).eq('id', entryId)
+    throw e
+  }
+  await db.from('entries').update({ status: 'done', summary: option.label, review: null }).eq('id', entryId)
+  return { status: 'done', summary: option.label }
+}
+
+async function listModels(db: SupabaseClient) {
+  const { data: settings } = await db.from('settings').select('gemini_api_key').maybeSingle()
+  const apiKey = settings?.gemini_api_key || Deno.env.get('GEMINI_API_KEY')
+  if (!apiKey) throw new Error('No Gemini API key: add yours in Settings.')
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': apiKey } })
+  if (!res.ok) throw new Error(`Gemini error ${res.status}`)
+  const data = await res.json()
+  const models = (data.models ?? [])
+    .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes('generateContent'))
+    .map((m: { name: string; displayName?: string }) => ({ id: m.name.replace(/^models\//, ''), name: m.displayName ?? m.name }))
+    .filter((m: { id: string }) => m.id.startsWith('gemini'))
+  return { models }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  try {
+    const auth = req.headers.get('Authorization')
+    if (!auth) return json({ error: 'Not signed in' }, 401)
+    const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+      global: { headers: { Authorization: auth } },
+      auth: { persistSession: false },
+    })
+    const { data: user } = await db.auth.getUser(auth.replace(/^Bearer /, ''))
+    if (!user?.user) return json({ error: 'Not signed in' }, 401)
+
+    const { entry_id, choose, list_models } = await req.json()
+    if (list_models) return json(await listModels(db))
+    if (!entry_id) return json({ error: 'entry_id required' }, 400)
+    const result = typeof choose === 'number' ? await chooseOption(db, entry_id, choose) : await processEntry(db, entry_id)
+    return json(result)
+  } catch (e) {
+    return json({ error: e instanceof Error ? e.message : String(e) }, 500)
+  }
+})
