@@ -71,6 +71,9 @@ interface ItemRow {
 
 // ---------- Gemini ----------
 
+// Overridable for local testing against a mock server.
+const GEMINI_BASE = Deno.env.get('GEMINI_BASE_URL') ?? 'https://generativelanguage.googleapis.com'
+
 const LANGUAGES: Record<string, string> = {
   'pt-BR': 'Brazilian Portuguese',
   en: 'English',
@@ -157,13 +160,13 @@ async function callGemini(apiKey: string, model: string, language: string, conte
     contents: [
       {
         role: 'user',
-        parts: [{ text: `Current items (ref | category | status | title | description | parent):\n${context}\n\nNew dump follows.` }, ...parts],
+        parts: [{ text: `Current items (ref | category | status | title | description | parent ref), with latest details indented:\n${context}\n\nNew dump follows.` }, ...parts],
       },
     ],
     generationConfig: { responseMimeType: 'application/json', responseSchema, temperature: 0.2 },
   }
 
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+  const res = await fetch(`${GEMINI_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(body),
@@ -191,10 +194,26 @@ async function loadItems(db: SupabaseClient) {
     .order('created_at', { ascending: true })
     .limit(400)
   if (error) throw error
-  return (data ?? []) as ItemRow[]
+  const items = (data ?? []) as ItemRow[]
+  // Latest details help the model match follow-ups ("the friend", "that game") to the right item.
+  const details = new Map<string, string[]>()
+  if (items.length) {
+    const { data: rows } = await db
+      .from('details')
+      .select('item_id,content')
+      .in('item_id', items.filter((i) => i.status === 'open').map((i) => i.id))
+      .order('created_at', { ascending: false })
+      .limit(1000)
+    for (const r of rows ?? []) {
+      const list = details.get(r.item_id) ?? []
+      if (list.length < 3) list.push(r.content)
+      details.set(r.item_id, list)
+    }
+  }
+  return { items, details }
 }
 
-function buildContext(items: ItemRow[]) {
+function buildContext({ items, details }: Awaited<ReturnType<typeof loadItems>>) {
   const refOf = new Map<string, string>()
   const idOf = new Map<string, string>()
   items.forEach((it, i) => {
@@ -204,7 +223,8 @@ function buildContext(items: ItemRow[]) {
   const lines = items.map((it) => {
     const desc = (it.description ?? '').replace(/\s+/g, ' ').slice(0, 160)
     const parent = it.parent_id ? refOf.get(it.parent_id) ?? '' : ''
-    return `${refOf.get(it.id)} | ${it.category} | ${it.status} | ${it.title} | ${desc} | ${parent}`
+    const extra = (details.get(it.id) ?? []).map((d) => `\n    - ${d.replace(/\s+/g, ' ').slice(0, 120)}`).join('')
+    return `${refOf.get(it.id)} | ${it.category} | ${it.status} | ${it.title} | ${desc} | ${parent}${extra}`
   })
   return { context: lines.join('\n') || '(no items yet)', idOf }
 }
@@ -308,8 +328,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
       parts.push({ text: entry.raw_text ?? '' })
     }
 
-    const items = await loadItems(db)
-    const { context, idOf } = buildContext(items)
+    const { context, idOf } = buildContext(await loadItems(db))
     const ai = await callGemini(apiKey, model, language, context, parts)
 
     const actions = normalizeAll(ai.actions ?? [], idOf)
@@ -375,7 +394,7 @@ async function listModels(db: SupabaseClient) {
   const { data: settings } = await db.from('settings').select('gemini_api_key').maybeSingle()
   const apiKey = settings?.gemini_api_key || Deno.env.get('GEMINI_API_KEY')
   if (!apiKey) throw new Error('No Gemini API key: add yours in Settings.')
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': apiKey } })
+  const res = await fetch(`${GEMINI_BASE}/v1beta/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } })
   if (!res.ok) throw new Error(`Gemini error ${res.status}`)
   const data = await res.json()
   const models = (data.models ?? [])
