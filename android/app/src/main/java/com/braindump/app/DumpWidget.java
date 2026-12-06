@@ -8,7 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.widget.RemoteViews;
 
-/** Home screen widget: tap the mic to record a dump in the background, tap the text to open the app. */
+/** Home screen widget: tap the mic to record a dump in the background, tap the text to type one. */
 public class DumpWidget extends AppWidgetProvider {
 
     @Override
@@ -41,8 +41,8 @@ public class DumpWidget extends AppWidgetProvider {
         v.setImageViewResource(R.id.widget_mic, recording ? R.drawable.ic_stop : R.drawable.ic_mic);
         v.setInt(R.id.widget_mic, "setBackgroundResource", recording ? R.drawable.widget_mic_bg_on : R.drawable.widget_mic_bg);
 
-        Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        v.setOnClickPendingIntent(R.id.widget_label, PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        Intent type = new Intent(ctx, QuickTextActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        v.setOnClickPendingIntent(R.id.widget_label, PendingIntent.getActivity(ctx, 0, type, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
 
         Intent record = new Intent(ctx, QuickRecordActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         v.setOnClickPendingIntent(R.id.widget_mic, PendingIntent.getActivity(ctx, 1, record, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="app_background">#0C1118</color>
+    <color name="quick_surface">#161E2A</color>
+    <color name="quick_text">#E8EEF6</color>
+    <color name="quick_hint">#8C9AAD</color>
+    <color name="quick_border">#263244</color>
 </resources>

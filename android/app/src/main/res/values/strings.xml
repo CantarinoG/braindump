@@ -12,8 +12,12 @@
     <string name="widget_sign_in">Open braindump and sign in first</string>
     <string name="widget_need_mic">Microphone permission is needed to record</string>
     <string name="widget_mic">Record a voice dump</string>
-    <string name="widget_description">Record a thought without opening the app</string>
+    <string name="widget_description">Type or record a thought without opening the app</string>
     <string name="shortcut_voice">Voice dump</string>
+    <string name="shortcut_text">Type a thought</string>
+    <string name="quick_send">Send</string>
+    <string name="quick_open_app">Open braindump</string>
+    <string name="quick_sent">Sent ✓ organizing</string>
     <string name="rec_channel">Recording</string>
     <string name="rec_recording">Recording your thought…</string>
     <string name="rec_sending">Sending…</string>

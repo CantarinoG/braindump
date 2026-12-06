@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="quick_surface">#FFFFFF</color>
+    <color name="quick_text">#0F1B2D</color>
+    <color name="quick_hint">#5B6B80</color>
+    <color name="quick_border">#D5DEEA</color>
+</resources>
