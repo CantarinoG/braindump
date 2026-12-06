@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { Data } from '../lib/useData'
 import type { Strings } from '../lib/i18n'
 import type { Category, Item } from '../lib/types'
+import { Icon } from './icons'
+import { useToast } from './ui'
 
 const CATEGORIES: Category[] = ['task', 'idea', 'other']
 
@@ -41,14 +43,33 @@ function ItemCard({ item, data, t, parent, showChildren = true }: { item: Item; 
   const [description, setDescription] = useState(item.description ?? '')
   const [detail, setDetail] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const toast = useToast()
 
   const details = data.details.filter((d) => d.item_id === item.id)
   const children = showChildren ? data.items.filter((i) => i.parent_id === item.id && i.status === 'open') : []
   const closed = item.status !== 'open'
 
+  function changeStatus(status: Item['status']) {
+    const previous = item.status
+    data.setStatus(item.id, status)
+    const text = status === 'done' ? t.markedDone : status === 'dropped' ? t.markedDropped : t.reopened
+    toast(`${text}: ${item.title}`, { action: { label: t.undo, run: () => data.setStatus(item.id, previous) } })
+  }
+
+  function remove() {
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      setTimeout(() => setConfirmDelete(false), 3000)
+      return
+    }
+    data.deleteItem(item.id)
+    toast(`${t.deleted}: ${item.title}`)
+  }
+
   function saveEdit() {
     data.updateItem(item.id, { title: title.trim() || item.title, description: description.trim() || null })
     setEditing(false)
+    toast(t.saved)
   }
 
   function submitDetail(e: React.FormEvent) {
@@ -56,6 +77,7 @@ function ItemCard({ item, data, t, parent, showChildren = true }: { item: Item; 
     if (!detail.trim()) return
     data.addDetail(item.id, detail.trim())
     setDetail('')
+    toast(t.detailAdded)
   }
 
   return (
@@ -64,9 +86,10 @@ function ItemCard({ item, data, t, parent, showChildren = true }: { item: Item; 
         <button
           className={`check ${item.status}`}
           aria-label={closed ? t.reopen : t.markDone}
-          onClick={() => data.setStatus(item.id, closed ? 'open' : 'done')}
+          onClick={() => changeStatus(closed ? 'open' : 'done')}
         >
-          {item.status === 'done' ? '✓' : item.status === 'dropped' ? '×' : ''}
+          {item.status === 'done' && <Icon name="check" size={15} />}
+          {item.status === 'dropped' && <Icon name="close" size={14} />}
         </button>
         <button className="item-main" onClick={() => setExpanded(!expanded)}>
           {parent && <span className="crumb">{parent.title} ›</span>}
@@ -75,8 +98,8 @@ function ItemCard({ item, data, t, parent, showChildren = true }: { item: Item; 
           <span className="meta">
             {closed && <span className={`tag ${item.status}`}>{item.status === 'done' ? t.done : t.dropped}</span>}
             {closed && <span className="tag">{t[item.category]}</span>}
-            {details.length > 0 && <span className="count">📝 {details.length}</span>}
-            {children.length > 0 && <span className="count">↳ {children.length}</span>}
+            {details.length > 0 && <span className="count"><Icon name="list" size={14} /> {details.length}</span>}
+            {children.length > 0 && <span className="count"><Icon name="subitems" size={14} /> {children.length}</span>}
           </span>
         </button>
       </div>
@@ -101,7 +124,7 @@ function ItemCard({ item, data, t, parent, showChildren = true }: { item: Item; 
               {details.map((d) => (
                 <li key={d.id}>
                   <span>{d.content}</span>
-                  <button className="x" aria-label={t.delete} onClick={() => data.deleteDetail(d.id)}>×</button>
+                  <button className="x" aria-label={t.delete} onClick={() => data.deleteDetail(d.id)}><Icon name="close" size={14} /></button>
                 </li>
               ))}
             </ul>
@@ -111,15 +134,15 @@ function ItemCard({ item, data, t, parent, showChildren = true }: { item: Item; 
           </form>
 
           <div className="actions">
-            {!editing && <button onClick={() => setEditing(true)}>{t.edit}</button>}
+            {!editing && <button onClick={() => setEditing(true)}><Icon name="edit" size={16} />{t.edit}</button>}
             {closed
-              ? <button onClick={() => data.setStatus(item.id, 'open')}>{t.reopen}</button>
-              : <button onClick={() => data.setStatus(item.id, 'dropped')}>{t.drop}</button>}
+              ? <button onClick={() => changeStatus('open')}><Icon name="undo" size={16} />{t.reopen}</button>
+              : <button onClick={() => changeStatus('dropped')}><Icon name="close" size={16} />{t.drop}</button>}
             <select value={item.category} aria-label={t.moveTo} onChange={(e) => data.updateItem(item.id, { category: e.target.value as Category })}>
               {CATEGORIES.map((c) => <option key={c} value={c}>{t.moveTo}: {t[c]}</option>)}
             </select>
-            <button className="danger" onClick={() => (confirmDelete ? data.deleteItem(item.id) : setConfirmDelete(true))}>
-              {confirmDelete ? t.deleteConfirm : t.delete}
+            <button className={`danger ${confirmDelete ? 'confirm' : ''}`} onClick={remove}>
+              <Icon name="trash" size={16} />{confirmDelete ? t.deleteConfirm : t.delete}
             </button>
           </div>
         </div>
