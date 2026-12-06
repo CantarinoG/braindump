@@ -52,6 +52,14 @@ You only need Docker:
 
 The build image (`docker/Dockerfile`) contains JDK 21, the Android SDK and Node. The Gradle and npm caches live in the `braindump-gradle-cache` Docker volume.
 
+#### Releases
+
+Every push to `main` builds a signed APK and publishes it as a GitHub release (`.github/workflows/android-release.yml`). The latest one is always at `https://github.com/<owner>/<repo>/releases/latest/download/braindump.apk`. Each release has a higher version code, so it installs as an update over the previous one.
+
+One-time setup: run `scripts/setup-signing.sh`. It creates the signing key, stores it as repo secrets, keeps a backup in `~/.local/share/braindump-signing/`, and starts the first release. Keep that backup: Android only installs an update if it's signed with the same key as the installed app.
+
+Locally built APKs from `./build-apk.sh` use a different (debug) key, so switching between them and release APKs means uninstalling the app first.
+
 #### Home screen widget and shortcut
 
 Add the **braindump** widget to your home screen. Tap 🎤 and it records in the background, without opening the app. Tap ■ (or **Stop & send** in the notification) to send it. Long-pressing the app icon gives a **Voice dump** shortcut that does the same.
