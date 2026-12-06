@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">braindump</string>
+    <string name="title_activity_main">braindump</string>
+    <string name="package_name">com.braindump.app</string>
+    <string name="custom_url_scheme">com.braindump.app</string>
+</resources>
