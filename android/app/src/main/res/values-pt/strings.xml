@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_idle">Despeje um pensamento…</string>
+    <string name="widget_recording">Gravando… toque ■ para enviar</string>
+    <string name="widget_sending">Enviando…</string>
+    <string name="widget_sent">Enviado ✓ organizando</string>
+    <string name="widget_queued">Salvo, será enviado quando houver conexão</string>
+    <string name="widget_sign_in">Abra o braindump e entre primeiro</string>
+    <string name="widget_need_mic">É preciso permitir o microfone para gravar</string>
+    <string name="widget_mic">Gravar um pensamento</string>
+    <string name="widget_description">Grave um pensamento sem abrir o app</string>
+    <string name="shortcut_voice">Gravar pensamento</string>
+    <string name="rec_channel">Gravação</string>
+    <string name="rec_recording">Gravando seu pensamento…</string>
+    <string name="rec_sending">Enviando…</string>
+    <string name="rec_stop">Parar e enviar</string>
+    <string name="rec_cancel">Cancelar</string>
+</resources>

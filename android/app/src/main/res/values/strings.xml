@@ -4,4 +4,19 @@
     <string name="title_activity_main">braindump</string>
     <string name="package_name">com.braindump.app</string>
     <string name="custom_url_scheme">com.braindump.app</string>
+    <string name="widget_idle">Dump a thought…</string>
+    <string name="widget_recording">Recording… tap ■ to send</string>
+    <string name="widget_sending">Sending…</string>
+    <string name="widget_sent">Sent ✓ organizing</string>
+    <string name="widget_queued">Saved, will send when online</string>
+    <string name="widget_sign_in">Open braindump and sign in first</string>
+    <string name="widget_need_mic">Microphone permission is needed to record</string>
+    <string name="widget_mic">Record a voice dump</string>
+    <string name="widget_description">Record a thought without opening the app</string>
+    <string name="shortcut_voice">Voice dump</string>
+    <string name="rec_channel">Recording</string>
+    <string name="rec_recording">Recording your thought…</string>
+    <string name="rec_sending">Sending…</string>
+    <string name="rec_stop">Stop &amp; send</string>
+    <string name="rec_cancel">Cancel</string>
 </resources>

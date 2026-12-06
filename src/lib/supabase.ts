@@ -1,10 +1,32 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupportedStorage } from '@supabase/supabase-js'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
 export const configured = Boolean(url && key)
 
+// On Android the session lives in native storage, shared with the home screen widget. Both sides
+// read the latest tokens from it, so a refresh by one never invalidates the other.
+interface NativeSession {
+  configure(o: { url: string; anonKey: string }): Promise<void>
+  getItem(o: { key: string }): Promise<{ value: string | null }>
+  setItem(o: { key: string; value: string }): Promise<void>
+  removeItem(o: { key: string }): Promise<void>
+}
+
+const native = Capacitor.isNativePlatform() ? registerPlugin<NativeSession>('NativeSession') : null
+
+const storage: SupportedStorage | undefined = native
+  ? {
+      getItem: async (k) => (await native.getItem({ key: k })).value,
+      setItem: (k, value) => native.setItem({ key: k, value }),
+      removeItem: (k) => native.removeItem({ key: k }),
+    }
+  : undefined
+
+if (native && url && key) native.configure({ url, anonKey: key })
+
 export const supabase = createClient(url ?? 'http://localhost', key ?? 'missing', {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: !native, storage },
 })
