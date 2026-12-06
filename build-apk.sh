@@ -17,6 +17,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp/home \
   -e GRADLE_USER_HOME=/gradle-cache \
+  -e ANDROID_USER_HOME=/gradle-cache/android \
   -e npm_config_cache=/gradle-cache/npm \
   -v "$PWD":/project \
   -v braindump-gradle-cache:/gradle-cache \
