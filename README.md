@@ -52,6 +52,14 @@ You only need Docker:
 
 The build image (`docker/Dockerfile`) contains JDK 21, the Android SDK and Node. The Gradle and npm caches live in the `braindump-gradle-cache` Docker volume.
 
+#### Home screen widget and shortcut
+
+Add the **braindump** widget to your home screen. Tap 🎤 and it records in the background, without opening the app. Tap ■ (or **Stop & send** in the notification) to send it. Long-pressing the app icon gives a **Voice dump** shortcut that does the same.
+
+- The widget shares the app's login. supabase-js stores its session in native storage (`NativeSessionPlugin` / `SessionStore`), so the app and the widget always use the latest refresh token.
+- Recordings are 16 kHz mono WAV, recorded by a microphone foreground service (`RecordService`). An invisible activity (`QuickRecordActivity`) starts it, which Android 14+ requires and which also asks for permissions on first use.
+- If you're offline, the recording is kept on the phone. It's uploaded the next time you record or open the app.
+
 ## Settings in the app
 
 - **AI language**: same as your input, or always Portuguese / English / Spanish. It also sets the UI language.

@@ -13,6 +13,7 @@ public class NativeSessionPlugin extends Plugin {
     @PluginMethod
     public void configure(PluginCall call) {
         SessionStore.configure(getContext(), call.getString("url"), call.getString("anonKey"));
+        Uploader.flushPendingAsync(getContext());
         call.resolve();
     }
 
@@ -26,12 +27,14 @@ public class NativeSessionPlugin extends Plugin {
     @PluginMethod
     public void setItem(PluginCall call) {
         SessionStore.setItem(getContext(), call.getString("key"), call.getString("value"));
+        DumpWidget.updateAll(getContext());
         call.resolve();
     }
 
     @PluginMethod
     public void removeItem(PluginCall call) {
         SessionStore.removeItem(getContext(), call.getString("key"));
+        DumpWidget.updateAll(getContext());
         call.resolve();
     }
 }
