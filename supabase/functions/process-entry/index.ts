@@ -144,7 +144,7 @@ How the list works:
 
 Actions you can take:
 - create: a new item. Give a short clear title (max ~60 chars; things to do start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set project to file it inside a project (see above), or parent_ref to nest it under a specific item. Give temp_id if a later action in this answer refers to it.
-- add_detail: a NOTE on an existing item: pure information or context that is not something to do or an idea (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
+- add_detail: a NOTE on an existing item: pure information or context that is not something to do or an idea (a price, a name, a date, a reason, a change of plans). Set ref AND detail: the note itself, one concise, reworded sentence (never leave detail empty).
 - complete: the user says an item is finished/done/achieved. Set ref.
 - drop: the user gave up / cancelled / won't do it anymore. Set ref.
 - reopen: a done or dropped item is relevant again. Set ref.
@@ -308,7 +308,7 @@ function projectKey(name: string) {
   return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
-function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): Action | null {
+function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>, said: string): Action | null {
   const resolve = (ref?: string | null) => {
     if (!ref) return null
     if (idOf.has(ref)) return idOf.get(ref)!
@@ -327,8 +327,11 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): 
   }
   const itemId = resolve(a.ref)
   if (!itemId) return null
-  if (a.type === 'add_detail' && !a.detail) return null
-  return { type: a.type, item_id: itemId, title, description: a.description ?? null, detail: a.detail ?? null }
+  // Small models sometimes pick the right item for a note but leave its text out: fall back to what they
+  // did write, or to the user's own words, rather than dropping the note.
+  const detail = a.type === 'add_detail' ? (a.detail || a.description || a.title || said).trim() : null
+  if (a.type === 'add_detail' && !detail) return null
+  return { type: a.type, item_id: itemId, title, description: a.description ?? null, detail }
 }
 
 /** The one open top-level item the dump names (e.g. "no braindump, ..."), if exactly one is named. */
@@ -356,9 +359,9 @@ function fileUnder(actions: Action[], project: ItemRow | null) {
       : a)
 }
 
-function normalizeAll(actions: AiAction[], idOf: Map<string, string>) {
+function normalizeAll(actions: AiAction[], idOf: Map<string, string>, said = '') {
   const temps = new Set<string>()
-  return actions.map((a) => normalize(a, idOf, temps)).filter((a): a is Action => a !== null)
+  return actions.map((a) => normalize(a, idOf, temps, said)).filter((a): a is Action => a !== null)
 }
 
 // ---------- applying ----------
@@ -464,9 +467,10 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     console.log(`actions: ${JSON.stringify(ai.actions)}`)
 
     const project = mentionedProject(loaded.items, `${entry.raw_text ?? ''} ${ai.transcript ?? ''}`)
-    const actions = fileUnder(normalizeAll(ai.actions ?? [], idOf), project)
+    const said = (entry.audio_path ? ai.transcript : entry.raw_text) ?? ''
+    const actions = fileUnder(normalizeAll(ai.actions ?? [], idOf, said), project)
     const reviewOptions = (ai.review?.options ?? [])
-      .map((o) => ({ label: o.label, actions: fileUnder(normalizeAll(o.actions ?? [], idOf), project) }))
+      .map((o) => ({ label: o.label, actions: fileUnder(normalizeAll(o.actions ?? [], idOf, said), project) }))
       .filter((o) => o.actions.length)
 
     const needsReview = (!ai.confident || actions.length === 0) && reviewOptions.length > 0
