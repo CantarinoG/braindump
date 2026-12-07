@@ -51,7 +51,9 @@ function Home({ userId, email }: { userId: string; email: string }) {
   useEffect(() => { history.replaceState(null, '', current === 'dump' ? location.pathname : `#${current}`) }, [current])
 
   const reviews = data.entries.filter((e) => e.status === 'needs_review').length
-  const count = (c: Category) => data.items.filter((i) => i.category === c && i.status === 'open').length
+  // Count top-level items only: steps live inside their project's card.
+  const openIds = new Set(data.items.filter((i) => i.status === 'open').map((i) => i.id))
+  const count = (c: Category) => data.items.filter((i) => i.category === c && i.status === 'open' && !(i.parent_id && openIds.has(i.parent_id))).length
 
   const tabs: { id: Tab; label: string; icon: IconName; badge?: number }[] = [
     { id: 'dump', label: t.dump, icon: 'dump', badge: reviews },

@@ -148,6 +148,13 @@ export function useData(userId: string) {
     await supabase.from('items').delete().eq('id', id)
   }, [])
 
+  const addStep = useCallback(async (parent: Item, title: string) => {
+    const { data, error } = await supabase.from('items')
+      .insert({ parent_id: parent.id, category: parent.category, title }).select('*').single()
+    if (error) throw error
+    if (data) setItems((list) => [data, ...list])
+  }, [])
+
   const addDetail = useCallback(async (itemId: string, content: string) => {
     const { data } = await supabase.from('details').insert({ item_id: itemId, content }).select('id,item_id,content,created_at').single()
     if (data) setDetails((list) => [...list, data])
@@ -171,7 +178,7 @@ export function useData(userId: string) {
 
   return {
     loaded, items, details, entries, settings, outbox,
-    dumpText, dumpAudio, choose, process, updateItem, setStatus, deleteItem, addDetail, deleteDetail, deleteEntry, saveSettings,
+    dumpText, dumpAudio, choose, process, updateItem, setStatus, deleteItem, addStep, addDetail, deleteDetail, deleteEntry, saveSettings,
   }
 }
 
