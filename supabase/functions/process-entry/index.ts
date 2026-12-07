@@ -122,12 +122,17 @@ const responseSchema = {
   },
 }
 
-function systemPrompt(language: string) {
-  const lang = LANGUAGES[language]
-    ? `Write every title, description, detail, summary, question and label in ${LANGUAGES[language]}, translating if needed.`
-    : 'Write titles, descriptions, details, summary, question and labels in the same language the user used.'
+/** The output-language rule. Stated first in the system prompt and again right before the dump: small models drift to English otherwise. */
+function languageRule(language: string) {
+  return LANGUAGES[language]
+    ? `OUTPUT LANGUAGE: ${LANGUAGES[language]}. Write every title, description, detail, summary, question and option label in ${LANGUAGES[language]}, even if the dump or the existing items are in another language (translate). Only the transcript keeps the original language.`
+    : 'OUTPUT LANGUAGE: the language of the dump. Write every title, description, detail, summary, question and option label in the same language the user used in this dump, not the language of the instructions or of existing items.'
+}
 
-  return `You are the organizer behind "braindump", a zero-friction note app. The user dumps quick, messy thoughts (typed or spoken). You turn each dump into clean, organized changes to their list of items.
+function systemPrompt(language: string) {
+  return `${languageRule(language)}
+
+You are the organizer behind "braindump", a zero-friction note app. The user dumps quick, messy thoughts (typed or spoken). You turn each dump into clean, organized changes to their list of items.
 
 Categories:
 - task: something the user has to do; it can be finished (groceries, call the bank, renew passport).
@@ -149,9 +154,10 @@ Rules:
 - Done/dropped items listed as history can still be referenced (e.g. reopen, or add a detail after the fact).
 - If you are NOT confident (it is unclear which item it refers to, whether it is new or a detail, or whether something was really finished), set confident=false, return actions=[] and fill review with a short question and 2-4 options. Each option is a short label plus the complete list of actions to apply if picked. Include "create as new" style options when relevant.
 - If confident, set review to null.
-- summary: one short line saying what you did, e.g. "Added 'buy chips' to Groceries".
+- summary: one short line, in the output language, saying what you did (e.g. in English: "Added 'buy chips' to Groceries").
 - transcript: if the input is audio, a faithful transcription of it; if text, repeat the text.
-- ${lang}`
+- Titles are clean rewrites, never a copy of the raw dump.
+- ${languageRule(language)}`
 }
 
 const GEMINI_TIMEOUT_MS = 110_000
@@ -162,7 +168,8 @@ async function callGemini(apiKey: string, model: string, language: string, conte
     contents: [
       {
         role: 'user',
-        parts: [{ text: `Current items (ref | category | status | title | description | parent ref), with latest details indented:\n${context}\n\nNew dump follows.` }, ...parts],
+        parts: [{ text: `Current items (ref | category | status | title | description | parent ref), with latest details indented:\n${context}\n\nNew dump follows.` }, ...parts,
+          { text: `Reminder: ${languageRule(language)}` }],
       },
     ],
     generationConfig: { responseMimeType: 'application/json', responseSchema, temperature: 0.2 },
