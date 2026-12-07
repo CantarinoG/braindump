@@ -1,24 +1,15 @@
-export type Category = 'task' | 'idea' | 'other'
 export type ItemStatus = 'open' | 'done' | 'dropped'
 export type EntryStatus = 'pending' | 'processing' | 'done' | 'needs_review' | 'error'
 
 export interface Item {
   id: string
   parent_id: string | null
-  category: Category
   title: string
   description: string | null
   status: ItemStatus
   created_at: string
   updated_at: string
   completed_at: string | null
-}
-
-export interface Detail {
-  id: string
-  item_id: string
-  content: string
-  created_at: string
 }
 
 export interface ReviewOption {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from './supabase'
-import type { Detail, Entry, Item, Settings } from './types'
+import type { Entry, Item, Settings } from './types'
 
 const DEFAULT_SETTINGS: Settings = { language: 'auto', model: 'gemini-flash-latest', gemini_api_key: null }
 const OUTBOX = 'braindump.outbox'
@@ -24,9 +24,20 @@ export async function invokeProcess(body: Record<string, unknown>) {
   return data
 }
 
+/** Uploads a recording and creates its entry; returns the entry id (organizing it is up to the caller). */
+export async function uploadAudio(userId: string, audio: Blob): Promise<string> {
+  const id = crypto.randomUUID()
+  const ext = audio.type.includes('wav') ? 'wav' : audio.type.includes('mp4') ? 'm4a' : 'webm'
+  const path = `${userId}/${id}.${ext}`
+  const up = await supabase.storage.from('captures').upload(path, audio, { contentType: audio.type })
+  if (up.error) throw up.error
+  const { error } = await supabase.from('entries').insert({ id, audio_path: path })
+  if (error) throw error
+  return id
+}
+
 export function useData(userId: string) {
   const [items, setItems] = useState<Item[]>([])
-  const [details, setDetails] = useState<Detail[]>([])
   const [entries, setEntries] = useState<Entry[]>([])
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
   const [outbox, setOutbox] = useState<Outgoing[]>(readOutbox)
@@ -34,14 +45,12 @@ export function useData(userId: string) {
   const inFlight = useRef(new Set<string>())
 
   const load = useCallback(async () => {
-    const [i, d, e, s] = await Promise.all([
+    const [i, e, s] = await Promise.all([
       supabase.from('items').select('*').order('created_at', { ascending: false }),
-      supabase.from('details').select('id,item_id,content,created_at').order('created_at'),
       supabase.from('entries').select('*').order('created_at', { ascending: false }).limit(50),
       supabase.from('settings').select('language,model,gemini_api_key').maybeSingle(),
     ])
     if (i.data) setItems(i.data)
-    if (d.data) setDetails(d.data)
     if (e.data) setEntries(e.data)
     if (s.data) setSettings(s.data)
     setLoaded(true)
@@ -88,7 +97,6 @@ export function useData(userId: string) {
     const channel = supabase
       .channel(`braindump-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => load())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'details' }, () => load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'entries' }, () => load())
       .subscribe()
     const onFocus = () => { load().then(retryStuck); flushOutbox() }
@@ -119,13 +127,7 @@ export function useData(userId: string) {
   }, [process])
 
   const dumpAudio = useCallback(async (audio: Blob) => {
-    const id = crypto.randomUUID()
-    const ext = audio.type.includes('wav') ? 'wav' : audio.type.includes('mp4') ? 'm4a' : 'webm'
-    const path = `${userId}/${id}.${ext}`
-    const up = await supabase.storage.from('captures').upload(path, audio, { contentType: audio.type })
-    if (up.error) throw up.error
-    const { error } = await supabase.from('entries').insert({ id, audio_path: path })
-    if (error) throw error
+    const id = await uploadAudio(userId, audio)
     load()
     process(id)
   }, [userId, load, process])
@@ -150,25 +152,33 @@ export function useData(userId: string) {
 
   const addStep = useCallback(async (parent: Item, title: string) => {
     const { data, error } = await supabase.from('items')
-      .insert({ parent_id: parent.id, category: parent.category, title }).select('*').single()
+      .insert({ parent_id: parent.id, title }).select('*').single()
     if (error) throw error
     if (data) setItems((list) => [data, ...list])
-  }, [])
-
-  const addDetail = useCallback(async (itemId: string, content: string) => {
-    const { data } = await supabase.from('details').insert({ item_id: itemId, content }).select('id,item_id,content,created_at').single()
-    if (data) setDetails((list) => [...list, data])
-  }, [])
-
-  const deleteDetail = useCallback(async (id: string) => {
-    setDetails((list) => list.filter((d) => d.id !== id))
-    await supabase.from('details').delete().eq('id', id)
   }, [])
 
   const deleteEntry = useCallback(async (id: string) => {
     setEntries((list) => list.filter((e) => e.id !== id))
     await supabase.from('entries').delete().eq('id', id)
   }, [])
+
+  /** Permanently deletes these items (and, by cascade, anything under them). */
+  const deleteItems = useCallback(async (ids: string[]) => {
+    if (!ids.length) return
+    const gone = new Set(ids)
+    setItems((list) => list.filter((i) => !gone.has(i.id) && !(i.parent_id && gone.has(i.parent_id))))
+    const { error } = await supabase.from('items').delete().in('id', ids)
+    if (error) { load(); throw error }
+  }, [load])
+
+  /** Erases every finished or failed dump (anything still waiting or needing a choice stays), with any leftover audio. */
+  const clearDumps = useCallback(async () => {
+    const audio = entries.filter((e) => (e.status === 'done' || e.status === 'error') && e.audio_path).map((e) => e.audio_path!)
+    setEntries((list) => list.filter((e) => e.status !== 'done' && e.status !== 'error'))
+    const { error } = await supabase.from('entries').delete().in('status', ['done', 'error'])
+    if (audio.length) await supabase.storage.from('captures').remove(audio)
+    if (error) { load(); throw error }
+  }, [entries, load])
 
   const saveSettings = useCallback(async (next: Settings) => {
     setSettings(next)
@@ -177,8 +187,8 @@ export function useData(userId: string) {
   }, [userId])
 
   return {
-    loaded, items, details, entries, settings, outbox,
-    dumpText, dumpAudio, choose, process, updateItem, setStatus, deleteItem, addStep, addDetail, deleteDetail, deleteEntry, saveSettings,
+    loaded, items, entries, settings, outbox,
+    dumpText, dumpAudio, choose, process, updateItem, setStatus, deleteItem, addStep, deleteEntry, deleteItems, clearDumps, saveSettings,
   }
 }
 

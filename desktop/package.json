@@ -1,0 +1,83 @@
+{
+  "name": "braindump",
+  "productName": "braindump",
+  "version": "0.1.0",
+  "description": "Dump a thought from anywhere on your desktop: record or type it with a command",
+  "homepage": "https://github.com/CantarinoG/braindump",
+  "author": "CantarinoG <noreply@github.com>",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "web": "cd .. && BASE_PATH=./ npm run build",
+    "start": "npm run web && electron .",
+    "dist": "npm run web && electron-builder --linux deb"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron": true,
+    "electron-winstaller": false
+  },
+  "build": {
+    "appId": "com.braindump.desktop",
+    "productName": "braindump",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "web"
+      },
+      {
+        "from": "cli.cjs",
+        "to": "cli.cjs"
+      },
+      {
+        "from": "commands.cjs",
+        "to": "commands.cjs"
+      }
+    ],
+    "extraFiles": [
+      {
+        "from": "build/braindump",
+        "to": "braindump"
+      }
+    ],
+    "linux": {
+      "target": [
+        "deb"
+      ],
+      "executableName": "braindump-app",
+      "icon": "build/icon.png",
+      "category": "Utility",
+      "synopsis": "Dump a thought from anywhere",
+      "desktop": {
+        "entry": {
+          "Name": "braindump",
+          "StartupWMClass": "braindump"
+        }
+      },
+      "syncDesktopName": true
+    },
+    "deb": {
+      "afterInstall": "build/after-install.sh",
+      "afterRemove": "build/after-remove.sh",
+      "depends": [
+        "libnotify4",
+        "libxtst6",
+        "libnss3"
+      ]
+    }
+  },
+  "desktopName": "braindump.desktop"
+}

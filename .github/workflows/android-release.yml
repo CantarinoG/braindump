@@ -1,7 +1,7 @@
-name: Android release
+name: Release
 
-# Builds a signed APK on every push to main and publishes it as a GitHub release.
-# Latest APK: https://github.com/<owner>/<repo>/releases/latest/download/braindump.apk
+# On every push to main: builds the signed Android APK and the Linux .deb, and publishes both as one GitHub release.
+# Latest: https://github.com/<owner>/<repo>/releases/latest/download/braindump.apk (and braindump.deb)
 on:
   push:
     branches: [main]
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  android:
     runs-on: ubuntu-latest
     env:
       VERSION_CODE: ${{ github.run_number }}
@@ -54,11 +54,56 @@ jobs:
           echo "$KS" | base64 -d > "$KEYSTORE_FILE"
           cd android && ./gradlew assembleRelease --no-daemon --console=plain
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/braindump.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: ${{ runner.temp }}/braindump.apk
+
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - name: Build .deb
+        working-directory: desktop
+        env:
+          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          npm run web
+          npx electron-builder --linux deb --publish never -c.extraMetadata.version="$VERSION_NAME"
+          cp release/*.deb "$RUNNER_TEMP/braindump.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: ${{ runner.temp }}/braindump.deb
+
+  publish:
+    needs: [android, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION_NAME" "$RUNNER_TEMP/braindump.apk" \
-            --target "$GITHUB_SHA" --latest \
+          gh release create "v$VERSION_NAME" out/braindump.apk out/braindump.deb \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "braindump $VERSION_NAME" \
-            --notes "Built from ${GITHUB_SHA::7}. Install braindump.apk on your phone."
+            --notes "Built from ${GITHUB_SHA::7}. Android: install braindump.apk on your phone. Linux: sudo apt install ./braindump.deb"

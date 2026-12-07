@@ -1,28 +1,143 @@
-import { useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { Data } from '../lib/useData'
 import type { Strings } from '../lib/i18n'
-import type { Category, Item } from '../lib/types'
+import type { Item } from '../lib/types'
 import { Icon } from './icons'
-import { useToast } from './ui'
-
-const CATEGORIES: Category[] = ['task', 'idea', 'other']
+import { ClearButton, useToast } from './ui'
 
 const byCreated = (a: Item, b: Item) => a.created_at.localeCompare(b.created_at)
 
-export function CategoryList({ category, data, t }: { category: Category; data: Data; t: Strings }) {
-  const open = data.items.filter((i) => i.status === 'open')
+/** `over`: id of the item it would go under, null for top level, undefined for nowhere valid. */
+type Drag = { item: Item; x: number; y: number; over: string | null | undefined }
+type DragApi = { drag: Drag | null; start: (e: React.PointerEvent, item: Item) => void }
+const DragContext = createContext<DragApi | null>(null)
+
+const HOLD_MS = 350 // touch: hold this long before dragging, so a swipe still scrolls
+const SLOP_PX = 8
+
+/**
+ * Drag an item onto another to make it a step of it, or onto the top bar to take it out of its project.
+ * Mouse drags start after a small move; touch drags start after a short hold.
+ */
+function useDragToMove(data: Data, t: Strings): DragApi {
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const dragRef = useRef<Drag | null>(null)
+  const toast = useToast()
+  const update = (d: Drag | null) => { dragRef.current = d; setDrag(d) }
+
+  // Once a touch drag is on, keep the page from scrolling under the finger.
+  useEffect(() => {
+    const stopScroll = (e: TouchEvent) => { if (dragRef.current) e.preventDefault() }
+    window.addEventListener('touchmove', stopScroll, { passive: false })
+    return () => window.removeEventListener('touchmove', stopScroll)
+  }, [])
+
+  function targetAt(x: number, y: number, item: Item): string | null | undefined {
+    // Look through every layer under the pointer: overlays (extensions, the ghost) may sit on top.
+    const el = document.elementsFromPoint(x, y).map((e) => e.closest<HTMLElement>('[data-drop]')).find(Boolean)
+    if (!el) return undefined
+    const id = el.dataset.drop || null
+    if (id === null) return item.parent_id ? null : undefined
+    const byId = new Map(data.items.map((i) => [i.id, i]))
+    // Not onto itself, its current parent, or anything inside it (that would make a loop).
+    for (let cur = byId.get(id); cur; cur = cur.parent_id ? byId.get(cur.parent_id) : undefined) {
+      if (cur.id === item.id) return undefined
+    }
+    return id === item.parent_id ? undefined : id
+  }
+
+  function start(e: React.PointerEvent, item: Item) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, input, select, textarea, a')) return
+    const touch = e.pointerType !== 'mouse'
+    const x0 = e.clientX, y0 = e.clientY
+    let x = x0, y = y0
+    let timer: number | undefined
+
+    const begin = () => {
+      update({ item, x, y, over: targetAt(x, y, item) })
+      navigator.vibrate?.(15)
+    }
+    const move = (ev: PointerEvent) => {
+      x = ev.clientX; y = ev.clientY
+      const d = dragRef.current
+      if (!d) {
+        const far = Math.hypot(x - x0, y - y0) > SLOP_PX
+        if (far && touch) finish() // it's a scroll, not a drag
+        else if (far) begin()
+        return
+      }
+      if (y < 60) window.scrollBy(0, -12)
+      else if (y > window.innerHeight - 60) window.scrollBy(0, 12)
+      update({ ...d, x, y, over: targetAt(x, y, item) })
+    }
+    const finish = (ev?: Event) => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      window.removeEventListener('contextmenu', noMenu)
+      const d = dragRef.current
+      if (!d) return
+      update(null)
+      // The release would otherwise count as a tap and open the item's menu.
+      const swallow = (c: Event) => { c.stopPropagation(); c.preventDefault() }
+      window.addEventListener('click', swallow, { capture: true, once: true })
+      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+      if (ev?.type !== 'pointerup' || d.over === undefined) return
+      const previous = item.parent_id
+      const target = d.over ? data.items.find((i) => i.id === d.over) : undefined
+      data.updateItem(item.id, { parent_id: d.over })
+      toast(`${t.moveTo}: ${target ? target.title : t.noProject}`, {
+        action: { label: t.undo, run: () => data.updateItem(item.id, { parent_id: previous }) },
+      })
+    }
+    const noMenu = (ev: Event) => ev.preventDefault()
+
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+    if (touch) {
+      window.addEventListener('contextmenu', noMenu)
+      timer = window.setTimeout(begin, HOLD_MS)
+    }
+  }
+
+  return { drag, start }
+}
+
+/** Every open top-level item (projects and standalone things), most recently active first. */
+export function ProjectList({ data, t }: { data: Data; t: Strings }) {
+  const dnd = useDragToMove(data, t)
   const byId = new Map(data.items.map((i) => [i.id, i]))
-  // Top level: items of this category whose parent isn't an open item of the same category.
-  const roots = open.filter((i) => {
-    if (i.category !== category) return false
+  const isRoot = (i: Item) => {
     const parent = i.parent_id ? byId.get(i.parent_id) : undefined
-    return !parent || parent.status !== 'open' || parent.category !== category
-  })
+    return !parent || parent.status !== 'open'
+  }
+  // A project counts as active when it or anything inside it changed.
+  const lastActivity = new Map<string, string>()
+  for (const i of data.items) {
+    let root: Item | undefined = i
+    while (root?.parent_id && byId.get(root.parent_id)) root = byId.get(root.parent_id)
+    const at = i.updated_at > i.created_at ? i.updated_at : i.created_at
+    if (root && at > (lastActivity.get(root.id) ?? '')) lastActivity.set(root.id, at)
+  }
+  const roots = data.items
+    .filter((i) => i.status === 'open' && isRoot(i))
+    .sort((a, b) => (lastActivity.get(b.id) ?? '').localeCompare(lastActivity.get(a.id) ?? ''))
   if (!roots.length) return <p className="empty">{t.nothing}</p>
+  const drag = dnd.drag
   return (
-    <ul className="tree">
-      {roots.map((i) => <ItemCard key={i.id} item={i} data={data} t={t} parent={i.parent_id ? byId.get(i.parent_id) : undefined} />)}
-    </ul>
+    <DragContext.Provider value={dnd}>
+      {drag?.item.parent_id && (
+        <div className={`drop-root ${drag.over === null ? 'over' : ''}`} data-drop="">
+          <Icon name="up" size={16} />{t.noProject}
+        </div>
+      )}
+      <ul className="tree">
+        {roots.map((i) => <ItemCard key={i.id} item={i} data={data} t={t} parent={i.parent_id ? byId.get(i.parent_id) : undefined} />)}
+      </ul>
+      {drag && <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>{drag.item.title}</div>}
+    </DragContext.Provider>
   )
 }
 
@@ -32,17 +147,28 @@ export function History({ data, t }: { data: Data; t: Strings }) {
     .filter((i) => i.status !== 'open')
     .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))
   if (!closed.length) return <p className="empty">{t.emptyHistory}</p>
+  // Deleting an item takes everything under it along, so keep finished items that still hold open steps.
+  const hasOpenInside = (id: string): boolean =>
+    data.items.some((i) => i.parent_id === id && (i.status === 'open' || hasOpenInside(i.id)))
+  const erasable = closed.filter((i) => !hasOpenInside(i.id)).map((i) => i.id)
   return (
-    <ul className="tree">
-      {closed.map((i) => (
-        <ItemCard key={i.id} item={i} data={data} t={t} showSteps={false} parent={i.parent_id ? byId.get(i.parent_id) : undefined} />
-      ))}
-    </ul>
+    <>
+      {erasable.length > 0 && (
+        <div className="section-head end">
+          <ClearButton label={t.clearHistory} confirm={t.clearConfirm} done={t.cleared} run={() => data.deleteItems(erasable)} />
+        </div>
+      )}
+      <ul className="tree">
+        {closed.map((i) => (
+          <ItemCard key={i.id} item={i} data={data} t={t} showSteps={false} parent={i.parent_id ? byId.get(i.parent_id) : undefined} />
+        ))}
+      </ul>
+    </>
   )
 }
 
 /**
- * One item with everything visible at a glance: description, notes, and its sub-items as a checklist of steps.
+ * One item with everything visible at a glance: description and its sub-items as a checklist of steps.
  * Top-level items render as cards; steps render as compact rows inside their parent's card.
  */
 function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
@@ -50,8 +176,10 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
 }) {
   const [menu, setMenu] = useState(false)
   const toast = useToast()
+  const dnd = useContext(DragContext)
+  const dragging = dnd?.drag?.item.id === item.id
+  const over = dnd?.drag?.over === item.id
 
-  const notes = data.details.filter((d) => d.item_id === item.id)
   const steps = showSteps
     ? data.items.filter((i) => i.parent_id === item.id && i.status !== 'dropped').sort(byCreated)
     : []
@@ -67,8 +195,9 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
   }
 
   return (
-    <li className={`item ${item.status} ${isStep ? 'step' : 'card'}`}>
-      <div className="item-row">
+    <li className={`item ${item.status} ${isStep ? 'step' : 'card'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}`}
+      data-drop={dnd && !closed ? item.id : undefined}>
+      <div className="item-row" onPointerDown={dnd && !closed ? (e) => dnd.start(e, item) : undefined}>
         <button
           className={`check ${item.status}`}
           aria-label={closed ? t.reopen : t.markDone}
@@ -84,13 +213,7 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
           {closed && !isStep && (
             <span className="meta">
               <span className={`tag ${item.status}`}>{item.status === 'done' ? t.done : t.dropped}</span>
-              <span className="tag">{t[item.category]}</span>
             </span>
-          )}
-          {notes.length > 0 && !menu && (
-            <ul className="notes">
-              {notes.map((d) => <li key={d.id}>{d.content}</li>)}
-            </ul>
           )}
         </div>
         <button className={`icon more ${menu ? 'on' : ''}`} aria-label={t.options} aria-expanded={menu} onClick={() => setMenu(!menu)}>
@@ -117,7 +240,7 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
   )
 }
 
-/** Actions for one item: edit, add a step or a note, give up, move, delete. */
+/** Actions for one item: edit, add a step, give up, move, delete. */
 function ItemMenu({ item, data, t, onStatus, onClose }: {
   item: Item; data: Data; t: Strings; onStatus: (s: Item['status']) => void; onClose: () => void
 }) {
@@ -125,11 +248,16 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
   const [title, setTitle] = useState(item.title)
   const [description, setDescription] = useState(item.description ?? '')
   const [step, setStep] = useState('')
-  const [note, setNote] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const toast = useToast()
-  const notes = data.details.filter((d) => d.item_id === item.id)
   const closed = item.status !== 'open'
+
+  // Where this item can move: any open top-level item except itself (moving under its own sub-items would loop).
+  const byId = new Map(data.items.map((i) => [i.id, i]))
+  const isInside = (i: Item): boolean => !!i.parent_id && (i.parent_id === item.id || (byId.has(i.parent_id) && isInside(byId.get(i.parent_id)!)))
+  const targets = data.items
+    .filter((i) => i.status === 'open' && i.id !== item.id && !isInside(i) && (!i.parent_id || byId.get(i.parent_id)?.status !== 'open'))
+    .sort((a, b) => a.title.localeCompare(b.title))
 
   function remove() {
     if (!confirmDelete) {
@@ -159,14 +287,6 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
     }
   }
 
-  function submitNote(e: React.FormEvent) {
-    e.preventDefault()
-    if (!note.trim()) return
-    data.addDetail(item.id, note.trim())
-    setNote('')
-    toast(t.detailAdded)
-  }
-
   return (
     <div className="item-body">
       {editing ? (
@@ -179,28 +299,12 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
           </div>
         </div>
       ) : (
-        <>
-          {!closed && (
-            <form className="add-inline" onSubmit={submitStep}>
-              <Icon name="plus" size={16} />
-              <input placeholder={t.addStep} value={step} onChange={(e) => setStep(e.target.value)} enterKeyHint="done" />
-            </form>
-          )}
-          <form className="add-inline" onSubmit={submitNote}>
-            <Icon name="list" size={16} />
-            <input placeholder={t.addDetail} value={note} onChange={(e) => setNote(e.target.value)} enterKeyHint="done" />
+        !closed && (
+          <form className="add-inline" onSubmit={submitStep}>
+            <Icon name="plus" size={16} />
+            <input placeholder={t.addStep} value={step} onChange={(e) => setStep(e.target.value)} enterKeyHint="done" />
           </form>
-          {notes.length > 0 && (
-            <ul className="notes editable">
-              {notes.map((d) => (
-                <li key={d.id}>
-                  <span>{d.content}</span>
-                  <button className="x" aria-label={t.delete} onClick={() => data.deleteDetail(d.id)}><Icon name="close" size={14} /></button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
+        )
       )}
 
       <div className="actions">
@@ -208,8 +312,10 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
         {closed
           ? <button onClick={() => { onStatus('open'); onClose() }}><Icon name="undo" size={16} />{t.reopen}</button>
           : <button onClick={() => { onStatus('dropped'); onClose() }}><Icon name="close" size={16} />{t.drop}</button>}
-        <select value={item.category} aria-label={t.moveTo} onChange={(e) => data.updateItem(item.id, { category: e.target.value as Category })}>
-          {CATEGORIES.map((c) => <option key={c} value={c}>{t.moveTo}: {t[c]}</option>)}
+        <select value={item.parent_id ?? ''} aria-label={t.moveTo}
+          onChange={(e) => { data.updateItem(item.id, { parent_id: e.target.value || null }); onClose() }}>
+          <option value="">{t.moveTo}: {t.noProject}</option>
+          {targets.map((p) => <option key={p.id} value={p.id}>{t.moveTo}: {p.title}</option>)}
         </select>
         <button className={`danger ${confirmDelete ? 'confirm' : ''}`} onClick={remove}>
           <Icon name="trash" size={16} />{confirmDelete ? t.deleteConfirm : t.delete}
