@@ -5,7 +5,8 @@
     <string name="package_name">com.braindump.app</string>
     <string name="custom_url_scheme">com.braindump.app</string>
     <string name="widget_idle">Dump a thought…</string>
-    <string name="widget_recording">Recording… tap ■ to send</string>
+    <string name="widget_recording">Recording… ■ sends, ✕ cancels</string>
+    <string name="widget_canceled">Recording canceled</string>
     <string name="widget_sending">Sending…</string>
     <string name="widget_sent">Sent ✓ organizing</string>
     <string name="widget_queued">Saved, will send when online</string>

@@ -6,9 +6,10 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.view.View;
 import android.widget.RemoteViews;
 
-/** Home screen widget: tap the mic to record a dump in the background, tap the text to type one. */
+/** Home screen widget: tap the mic to record a dump in the background (✕ cancels it), tap the text to type one. */
 public class DumpWidget extends AppWidgetProvider {
 
     @Override
@@ -33,6 +34,7 @@ public class DumpWidget extends AppWidgetProvider {
             case SENDING: label = R.string.widget_sending; break;
             case SENT: label = R.string.widget_sent; break;
             case QUEUED: label = R.string.widget_queued; break;
+            case CANCELED: label = R.string.widget_canceled; break;
             default: label = R.string.widget_idle;
         }
         v.setTextViewText(R.id.widget_label, ctx.getString(label));
@@ -40,6 +42,11 @@ public class DumpWidget extends AppWidgetProvider {
         boolean recording = state == RecordService.State.RECORDING;
         v.setImageViewResource(R.id.widget_mic, recording ? R.drawable.ic_stop : R.drawable.ic_mic);
         v.setInt(R.id.widget_mic, "setBackgroundResource", recording ? R.drawable.widget_mic_bg_on : R.drawable.widget_mic_bg);
+        v.setViewVisibility(R.id.widget_cancel, recording ? View.VISIBLE : View.GONE);
+
+        // The service is already running in the foreground while recording, so it can take this directly.
+        Intent cancel = new Intent(ctx, RecordService.class).setAction(RecordService.ACTION_CANCEL);
+        v.setOnClickPendingIntent(R.id.widget_cancel, PendingIntent.getService(ctx, 2, cancel, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
 
         Intent type = new Intent(ctx, QuickTextActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         v.setOnClickPendingIntent(R.id.widget_label, PendingIntent.getActivity(ctx, 0, type, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));

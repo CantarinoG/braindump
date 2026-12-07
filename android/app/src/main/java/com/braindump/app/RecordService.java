@@ -31,7 +31,7 @@ public class RecordService extends Service {
     static final String ACTION_STOP = "com.braindump.app.STOP";
     static final String ACTION_CANCEL = "com.braindump.app.CANCEL";
 
-    enum State { IDLE, RECORDING, SENDING, SENT, QUEUED }
+    enum State { IDLE, RECORDING, SENDING, SENT, QUEUED, CANCELED }
 
     static volatile State state = State.IDLE;
 
@@ -147,6 +147,8 @@ public class RecordService extends Service {
             File f = stopRecording();
             if (f != null) //noinspection ResultOfMethodCallIgnored
                 f.delete();
+            finishWith(State.CANCELED);
+            return;
         }
         finishWith(State.IDLE);
     }

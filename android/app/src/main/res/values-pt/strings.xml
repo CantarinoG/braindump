@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_idle">Despeje um pensamento…</string>
-    <string name="widget_recording">Gravando… toque ■ para enviar</string>
+    <string name="widget_recording">Gravando… ■ envia, ✕ cancela</string>
+    <string name="widget_canceled">Gravação cancelada</string>
     <string name="widget_sending">Enviando…</string>
     <string name="widget_sent">Enviado ✓ organizando</string>
     <string name="widget_queued">Salvo, será enviado quando houver conexão</string>
