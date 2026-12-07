@@ -81,12 +81,13 @@ const LANGUAGES: Record<string, string> = {
 
 const actionSchema = {
   type: 'OBJECT',
-  required: ['type'],
+  // "project" is required so small models can't just leave it out; "" means no project.
+  required: ['type', 'project'],
   properties: {
     type: { type: 'STRING', enum: ['create', 'add_detail', 'complete', 'drop', 'reopen', 'update'] },
     ref: { type: 'STRING', nullable: true, description: 'Existing item ref (e.g. "i3") or a temp_id created earlier in this answer' },
     temp_id: { type: 'STRING', nullable: true, description: 'For create: an id like "new1" so later actions can reference this new item' },
-    project: { type: 'STRING', nullable: true, description: 'For create: name of the project this item belongs to, existing or new. It is found or created automatically. Null for standalone items and for projects themselves.' },
+    project: { type: 'STRING', nullable: true, description: 'For create: name of the project this item belongs to, existing or new; it is found or created automatically. Empty string for standalone items, for projects themselves, and for non-create actions.' },
     parent_ref: { type: 'STRING', nullable: true, description: 'For create: ref or temp_id of a specific item to nest under (e.g. a step of a feature). Not needed when project is set.' },
     title: { type: 'STRING', nullable: true },
     description: { type: 'STRING', nullable: true },
@@ -330,6 +331,31 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): 
   return { type: a.type, item_id: itemId, title, description: a.description ?? null, detail: a.detail ?? null }
 }
 
+/** The one open top-level item the dump names (e.g. "no braindump, ..."), if exactly one is named. */
+function mentionedProject(items: ItemRow[], text: string) {
+  const said = ` ${projectKey(text)} `
+  const hits = items.filter((i) => {
+    if (i.status !== 'open' || i.parent_id) return false
+    const key = projectKey(i.title)
+    return key.length >= 4 && said.includes(` ${key} `)
+  })
+  return hits.length === 1 ? hits[0] : null
+}
+
+/**
+ * Safety net for models that ignore the project field: new loose items go into the project the user named.
+ * Only applies when the model placed nothing at all; skips the project's own create.
+ */
+function fileUnder(actions: Action[], project: ItemRow | null) {
+  if (!project) return actions
+  // If the model placed anything itself, it is handling projects: trust it (e.g. "X for braindump, and call the dentist").
+  if (actions.some((a) => a.type === 'create' && (a.parent_id || a.project))) return actions
+  return actions.map((a) =>
+    a.type === 'create' && !a.parent_id && !a.project && projectKey(a.title ?? '') !== projectKey(project.title)
+      ? { ...a, project: project.title }
+      : a)
+}
+
 function normalizeAll(actions: AiAction[], idOf: Map<string, string>) {
   const temps = new Set<string>()
   return actions.map((a) => normalize(a, idOf, temps)).filter((a): a is Action => a !== null)
@@ -432,13 +458,15 @@ async function processEntry(db: SupabaseClient, entryId: string) {
       parts.push({ text: entry.raw_text ?? '' })
     }
 
-    const { context, idOf } = buildContext(await loadItems(db))
+    const loaded = await loadItems(db)
+    const { context, idOf } = buildContext(loaded)
     const ai = await callGeminiWithFallback(apiKey, model, language, context, parts)
     console.log(`actions: ${JSON.stringify(ai.actions)}`)
 
-    const actions = normalizeAll(ai.actions ?? [], idOf)
+    const project = mentionedProject(loaded.items, `${entry.raw_text ?? ''} ${ai.transcript ?? ''}`)
+    const actions = fileUnder(normalizeAll(ai.actions ?? [], idOf), project)
     const reviewOptions = (ai.review?.options ?? [])
-      .map((o) => ({ label: o.label, actions: normalizeAll(o.actions ?? [], idOf) }))
+      .map((o) => ({ label: o.label, actions: fileUnder(normalizeAll(o.actions ?? [], idOf), project) }))
       .filter((o) => o.actions.length)
 
     const needsReview = (!ai.confident || actions.length === 0) && reviewOptions.length > 0
