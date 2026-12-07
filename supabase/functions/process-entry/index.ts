@@ -134,28 +134,30 @@ function systemPrompt(language: string) {
 
 You are the organizer behind "braindump", a zero-friction note app. The user dumps quick, messy thoughts (typed or spoken). You turn each dump into clean, organized changes to their list of items.
 
-Categories:
-- task: something the user has to do; it can be finished (groceries, call the bank, renew passport).
-- idea: something the user might create, build or pursue (a game, a business, a blog post, a trip plan).
-- other: anything else worth keeping (facts, things to remember, reflections, recommendations, quotes).
+How the list works:
+- The list is organized in PROJECTS: the big things in the user's life (an app they are building, a trip, a move, work, health, the house). A project holds its related tasks and ideas as sub-items.
+- Anything related to an existing project goes INSIDE it: create a sub-item with parent_ref = the project. Never create a top-level item for something that belongs to an existing project. Match by meaning ("the app", "braindump", "my app" all point to the braindump project if it is the only app).
+- A new big thing becomes a new top-level project (category "other", give it a temp_id); its concrete tasks and ideas go under it.
+- A small standalone thing that belongs to no project (call the dentist, buy milk) is created at the top level.
+- Sub-items can have their own sub-items (a feature with its steps).
+- Examples: "for braindump I need to fix the login" -> create task "Fix the login" under the braindump project. "braindump could have a desktop version" -> create idea "Desktop version" under it. "the trip: book the hotel and renew the passport" -> two tasks under the trip.
+
+Kinds (category):
+- task: something to do; it can be finished.
+- idea: a possibility the user might do or build (a feature, an experiment, a plan to consider).
+- other: a project, or anything else worth keeping (facts, references, reflections).
 
 Actions you can take:
-- create: a new item. Give category, a short clear title (max ~60 chars; tasks and steps start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Use parent_ref to make it a STEP of a bigger item (see "Projects and steps"). Give temp_id if a later action in this answer refers to it.
-- add_detail: a NOTE on an existing item: pure information or context that is not something to do (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
+- create: a new item. Give category, a short clear title (max ~60 chars; tasks start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set parent_ref to put it inside a project or item. Give temp_id if a later action in this answer refers to it.
+- add_detail: a NOTE on an existing item: pure information or context that is not a task or an idea (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
 - complete: the user says an item is finished/done/achieved. Set ref.
 - drop: the user gave up / cancelled / won't do it anymore. Set ref.
 - reopen: a done or dropped item is relevant again. Set ref.
 - update: rename or rewrite an existing item when the user explicitly corrects it. Set ref plus new title and/or description.
 
-Projects and steps:
-- Items are often projects (an app, a trip, a move, an event, an idea to build). Things to do for a project are STEPS: create them with parent_ref pointing to the project, never as add_detail.
-- Examples: "for the braindump app I need to fix the login" -> create "Fix the login" with parent_ref = the braindump item. "the trip: book the hotel and renew the passport" -> two steps under the trip.
-- If a dump lists several things to do for something new, create the project first (with temp_id) and then each thing as a step under it.
-- A step can have its own steps. Keep steps short and actionable. Notes (add_detail) are only for information that is not an action.
-
 Rules:
-- Strongly prefer attaching new information to an existing related item (add_detail) over creating duplicates. Match by meaning, not by exact words; the user's wording will vary.
-- One dump can contain several thoughts: return one action per thought, in order.
+- Never duplicate: if the thought matches an existing item, add a note to it or put new sub-items under it instead of creating a twin. Match by meaning, not by exact words; the user's wording will vary.
+- One dump can contain several thoughts: return one action per thought, in order. SPLIT lists: when the user lists several things ("things to improve: A, B and C", "I need to X, Y and Z"), create one item per thing (each its own task or idea, under the right project), never one item that packs the list into its title or description.
 - Never invent facts the user did not say. Remove filler ("oh yeah", "hmm", swearing) and fix grammar.
 - Done/dropped items listed as history can still be referenced (e.g. reopen, or add a detail after the fact).
 - If you are NOT confident (it is unclear which item it refers to, whether it is new or a detail, or whether something was really finished), set confident=false, return actions=[] and fill review with a short question and 2-4 options. Each option is a short label plus the complete list of actions to apply if picked. Include "create as new" style options when relevant.
@@ -257,6 +259,21 @@ function buildContext({ items, details }: Awaited<ReturnType<typeof loadItems>>)
   return { context: lines.join('\n') || '(no items yet)', idOf }
 }
 
+const MAX_TITLE = 80
+
+/**
+ * Titles should be ~60 chars. Small models sometimes run on and append junk, which they then copy into
+ * later titles because existing items are part of the prompt, so cut long ones at a word boundary.
+ */
+function clampTitle(title: string | null | undefined): string | null {
+  const t = title?.trim().replace(/\s+/g, ' ')
+  if (!t) return null
+  if (t.length <= MAX_TITLE) return t
+  const cut = t.slice(0, MAX_TITLE)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '')}…`
+}
+
 function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): Action | null {
   const resolve = (ref?: string | null) => {
     if (!ref) return null
@@ -264,15 +281,16 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): 
     if (temps.has(ref)) return `temp:${ref}`
     return null
   }
+  const title = clampTitle(a.title)
   if (a.type === 'create') {
-    if (!a.title || !a.category) return null
+    if (!title || !a.category) return null
     if (a.temp_id) temps.add(a.temp_id)
-    return { type: 'create', temp_id: a.temp_id ?? null, parent_id: resolve(a.parent_ref), category: a.category, title: a.title, description: a.description ?? null }
+    return { type: 'create', temp_id: a.temp_id ?? null, parent_id: resolve(a.parent_ref), category: a.category, title, description: a.description ?? null }
   }
   const itemId = resolve(a.ref)
   if (!itemId) return null
   if (a.type === 'add_detail' && !a.detail) return null
-  return { type: a.type, item_id: itemId, title: a.title ?? null, description: a.description ?? null, detail: a.detail ?? null }
+  return { type: a.type, item_id: itemId, title, description: a.description ?? null, detail: a.detail ?? null }
 }
 
 function normalizeAll(actions: AiAction[], idOf: Map<string, string>) {
@@ -294,7 +312,7 @@ async function applyActions(db: SupabaseClient, entryId: string, actions: Action
       case 'create': {
         const res = await db
           .from('items')
-          .insert({ category: a.category, title: a.title, description: a.description, parent_id: real(a.parent_id) })
+          .insert({ category: a.category, title, description: a.description, parent_id: real(a.parent_id) })
           .select('id')
           .single()
         error = res.error
@@ -340,8 +358,8 @@ async function processEntry(db: SupabaseClient, entryId: string) {
 
   try {
     const { data: settings } = await db.from('settings').select('language,model,gemini_api_key').maybeSingle()
-    const apiKey = settings?.gemini_api_key || Deno.env.get('GEMINI_API_KEY')
-    if (!apiKey) throw new Error('No Gemini API key: add yours in Settings.')
+    const apiKey = settings?.gemini_api_key // each user brings their own key; there is no shared one
+    if (!apiKey) throw new Error('No Gemini API key: add your free Google AI Studio key in Settings.')
     const model = settings?.model || Deno.env.get('GEMINI_MODEL') || 'gemini-flash-latest'
     const language = settings?.language || 'auto'
 
@@ -421,8 +439,8 @@ async function chooseOption(db: SupabaseClient, entryId: string, index: number) 
 
 async function listModels(db: SupabaseClient) {
   const { data: settings } = await db.from('settings').select('gemini_api_key').maybeSingle()
-  const apiKey = settings?.gemini_api_key || Deno.env.get('GEMINI_API_KEY')
-  if (!apiKey) throw new Error('No Gemini API key: add yours in Settings.')
+  const apiKey = settings?.gemini_api_key // each user brings their own key; there is no shared one
+  if (!apiKey) throw new Error('No Gemini API key: add your free Google AI Studio key in Settings.')
   const res = await fetch(`${GEMINI_BASE}/v1beta/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } })
   if (!res.ok) throw new Error(`Gemini error ${res.status}`)
   const data = await res.json()
