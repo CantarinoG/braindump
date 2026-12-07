@@ -276,8 +276,23 @@ const MAX_TITLE = 80
  * Titles should be ~60 chars. Small models sometimes run on and append junk, which they then copy into
  * later titles because existing items are part of the prompt, so cut long ones at a word boundary.
  */
+// The model talking to itself inside a field ("…atualI am sorry, but I will make the title concise…").
+const META_TALK = /\b(I am sorry|I'm sorry|I apologi[sz]e|as requested|I will make|I'll make|Here is|Here's the|Note:)/i
+
+/** Cuts the junk small models sometimes append to a field: glued-on text and comments about the task. */
+function stripRunOn(text: string): string {
+  let t = text
+  const meta = t.search(META_TALK)
+  if (meta > 8) t = t.slice(0, meta)
+  // A lowercase letter glued to a one-letter capital word ("atualI am") marks where a second sentence was
+  // stuck on. Needs the space so names like YouTube or iPhone survive.
+  const glued = t.search(/[a-zà-ÿ][A-ZÀ-Ý] /)
+  if (glued > 8) t = t.slice(0, glued + 1)
+  return t.replace(/[\s,;:.-]+$/, '').trim()
+}
+
 function clampTitle(title: string | null | undefined): string | null {
-  const t = title?.trim().replace(/\s+/g, ' ')
+  const t = title ? stripRunOn(title.trim().replace(/\s+/g, ' ')) : ''
   if (!t) return null
   if (t.length <= MAX_TITLE) return t
   const cut = t.slice(0, MAX_TITLE)
@@ -305,7 +320,7 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>, s
     const project = parent_id ? null : clampTitle(a.project)
     // A project's own create sometimes names itself as its project: that just means top level.
     const ownProject = project && projectKey(project) === projectKey(title)
-    return { type: 'create', temp_id: a.temp_id ?? null, parent_id, project: ownProject ? null : project, title, description: a.description ?? null }
+    return { type: 'create', temp_id: a.temp_id ?? null, parent_id, project: ownProject ? null : project, title, description: a.description ? stripRunOn(a.description) || null : null }
   }
   const itemId = resolve(a.ref)
   if (!itemId) return null
@@ -315,7 +330,7 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>, s
     const text = clampTitle(a.detail || a.description || a.title || said)
     return text ? { type: 'create', temp_id: null, parent_id: itemId, project: null, title: text, description: null } : null
   }
-  return { type: a.type, item_id: itemId, title, description: a.description ?? null }
+  return { type: a.type, item_id: itemId, title, description: a.description ? stripRunOn(a.description) || null : null }
 }
 
 /** The one open top-level item the dump names (e.g. "no braindump, ..."), if exactly one is named. */
