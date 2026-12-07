@@ -3,20 +3,21 @@ import type { Session } from '@supabase/supabase-js'
 import { configured, supabase } from './lib/supabase'
 import { useData } from './lib/useData'
 import { strings } from './lib/i18n'
-import type { Category } from './lib/types'
 import Auth from './components/Auth'
 import Capture from './components/Capture'
-import { CategoryList, History } from './components/ItemTree'
+import { ProjectList, History } from './components/ItemTree'
 import SettingsView from './components/SettingsView'
 import { Icon, Logo, type IconName } from './components/icons'
 import { Spinner, ToastProvider } from './components/ui'
 
-type Tab = 'dump' | Category | 'history' | 'settings'
+type Tab = 'dump' | 'projects' | 'history' | 'settings'
 
 // #voice in the URL opens straight into recording (used by shortcuts).
 function initialTab(): { tab: Tab; voice: boolean } {
   const hash = location.hash.replace('#', '')
-  return { tab: (['dump', 'task', 'idea', 'other', 'history', 'settings'].includes(hash) ? hash : 'dump') as Tab, voice: hash === 'voice' }
+  // Old links to the former Tasks/Ideas/Others tabs land on Projects.
+  const tab = ['task', 'idea', 'other'].includes(hash) ? 'projects' : hash
+  return { tab: (['dump', 'projects', 'history', 'settings'].includes(tab) ? tab : 'dump') as Tab, voice: hash === 'voice' }
 }
 
 export default function App() {
@@ -51,15 +52,13 @@ function Home({ userId, email }: { userId: string; email: string }) {
   useEffect(() => { history.replaceState(null, '', current === 'dump' ? location.pathname : `#${current}`) }, [current])
 
   const reviews = data.entries.filter((e) => e.status === 'needs_review').length
-  // Count top-level items only: steps live inside their project's card.
+  // Count top-level items only: tasks and ideas live inside their project's card.
   const openIds = new Set(data.items.filter((i) => i.status === 'open').map((i) => i.id))
-  const count = (c: Category) => data.items.filter((i) => i.category === c && i.status === 'open' && !(i.parent_id && openIds.has(i.parent_id))).length
+  const projects = data.items.filter((i) => i.status === 'open' && !(i.parent_id && openIds.has(i.parent_id))).length
 
   const tabs: { id: Tab; label: string; icon: IconName; badge?: number }[] = [
     { id: 'dump', label: t.dump, icon: 'dump', badge: reviews },
-    { id: 'task', label: t.tasks, icon: 'task', badge: count('task') },
-    { id: 'idea', label: t.ideas, icon: 'idea', badge: count('idea') },
-    { id: 'other', label: t.others, icon: 'other', badge: count('other') },
+    { id: 'projects', label: t.projects, icon: 'other', badge: projects },
     { id: 'history', label: t.history, icon: 'history' },
   ]
 
@@ -73,8 +72,18 @@ function Home({ userId, email }: { userId: string; email: string }) {
       </header>
       <main>
         {!data.loaded && <div className="loading"><Spinner size={24} /></div>}
+        {current === 'dump' && data.loaded && !data.settings.gemini_api_key && (
+          <div className="key-needed">
+            <Icon name="alert" size={22} />
+            <div>
+              <strong>{t.keyNeededTitle}</strong>
+              <p>{t.keyNeededBody}</p>
+              <button className="primary" onClick={() => setCurrent('settings')}>{t.openSettings}</button>
+            </div>
+          </div>
+        )}
         {current === 'dump' && <Capture data={data} t={t} autoRecord={voice} />}
-        {(current === 'task' || current === 'idea' || current === 'other') && <CategoryList category={current} data={data} t={t} />}
+        {current === 'projects' && <ProjectList data={data} t={t} />}
         {current === 'history' && <History data={data} t={t} />}
         {current === 'settings' && data.loaded && <SettingsView data={data} t={t} email={email} />}
       </main>

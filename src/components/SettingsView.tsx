@@ -5,6 +5,7 @@ import { LANGUAGE_OPTIONS, fill, type Strings } from '../lib/i18n'
 import { supabase } from '../lib/supabase'
 import { Icon } from './icons'
 import { Button, PasswordInput, useToast } from './ui'
+import { getTheme, setTheme, type Theme } from '../lib/theme'
 
 export default function SettingsView({ data, t, email }: { data: Data; t: Strings; email: string }) {
   const [form, setForm] = useState(data.settings)
@@ -13,6 +14,7 @@ export default function SettingsView({ data, t, email }: { data: Data; t: String
   const [loadingModels, setLoadingModels] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [theme, pickTheme] = useState<Theme>(getTheme)
   const toast = useToast()
 
   const dirty = JSON.stringify(form) !== JSON.stringify(data.settings)
@@ -46,6 +48,18 @@ export default function SettingsView({ data, t, email }: { data: Data; t: String
 
   return (
     <section className="settings">
+      {/* Per device and applied right away, so it lives outside the saved form. */}
+      <div className="field">
+        <span>{t.appearance}</span>
+        <div className="segmented" role="radiogroup" aria-label={t.appearance}>
+          {(['system', 'light', 'dark'] as const).map((value) => (
+            <button key={value} type="button" role="radio" aria-checked={theme === value}
+              className={theme === value ? 'on' : ''} onClick={() => { setTheme(value); pickTheme(value) }}>
+              {value === 'system' ? t.themeSystem : value === 'light' ? t.themeLight : t.themeDark}
+            </button>
+          ))}
+        </div>
+      </div>
       <form onSubmit={save}>
         <label className="field">
           <span>{t.language}</span>
@@ -82,7 +96,10 @@ export default function SettingsView({ data, t, email }: { data: Data; t: String
           <label htmlFor="api-key">{t.apiKey}</label>
           <PasswordInput id="api-key" autoComplete="off" showLabel={t.showPassword} hideLabel={t.hidePassword}
             value={form.gemini_api_key ?? ''} onChange={(e) => setForm({ ...form, gemini_api_key: e.target.value })} />
-          <small className="muted">{t.apiKeyHint}</small>
+          <small className="muted">
+            {t.apiKeyHint}{' '}
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">{t.getKey} ↗</a>
+          </small>
         </div>
         <Button className="primary wide" loading={saving} disabled={!dirty}>{t.save}</Button>
       </form>

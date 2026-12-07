@@ -67,3 +67,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </ToastContext.Provider>
   )
 }
+
+/** A destructive "erase everything" button: the first tap arms it, a second tap within 3s runs it. */
+export function ClearButton({ label, confirm, done, run }: { label: string; confirm: string; done: string; run: () => Promise<void> }) {
+  const [armed, setArmed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  async function click() {
+    if (!armed) {
+      setArmed(true)
+      setTimeout(() => setArmed(false), 3000)
+      return
+    }
+    setBusy(true)
+    try {
+      await run()
+      toast(done)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { kind: 'error' })
+    } finally {
+      setBusy(false)
+      setArmed(false)
+    }
+  }
+  return (
+    <button className={`clear danger ${armed ? 'confirm' : ''}`} onClick={click} disabled={busy}>
+      <Icon name="trash" size={15} />{armed ? confirm : label}
+    </button>
+  )
+}
