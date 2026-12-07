@@ -161,9 +161,23 @@ Rules:
 - ${languageRule(language)}`
 }
 
-const GEMINI_TIMEOUT_MS = 110_000
+// Total time for all attempts. Stays well under the platform's wall-clock limit (150 s on the free plan)
+// so the entry gets a readable error instead of being killed while "processing".
+const GEMINI_BUDGET_MS = 110_000
+// One slow model shouldn't eat the whole budget: give up on it and try the next one.
+const GEMINI_ATTEMPT_MS = 45_000
+// Tried in order after the user's model when it is overloaded (503), out of quota (429) or unavailable.
+// Different models have separate capacity and quotas, so the next one usually answers right away.
+const FALLBACK_MODELS = (Deno.env.get('GEMINI_FALLBACK_MODELS') ?? 'gemini-flash-lite-latest,gemini-flash-latest')
+  .split(',').map((m) => m.trim()).filter(Boolean)
 
-async function callGemini(apiKey: string, model: string, language: string, context: string, parts: unknown[]) {
+class GeminiError extends Error {
+  constructor(message: string, readonly retriable: boolean) {
+    super(message)
+  }
+}
+
+async function callGemini(apiKey: string, model: string, language: string, context: string, parts: unknown[], timeoutMs: number) {
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt(language) }] },
     contents: [
@@ -176,8 +190,6 @@ async function callGemini(apiKey: string, model: string, language: string, conte
     generationConfig: { responseMimeType: 'application/json', responseSchema, temperature: 0.2 },
   }
 
-  // Give up well before the platform's wall-clock limit (150 s on the free plan) kills the function,
-  // so the entry gets a readable error instead of staying "processing".
   const started = Date.now()
   let res: Response
   try {
@@ -185,25 +197,46 @@ async function callGemini(apiKey: string, model: string, language: string, conte
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (e) {
     if (e instanceof DOMException && e.name === 'TimeoutError') {
-      throw new Error(`Gemini (${model}) didn't answer within ${GEMINI_TIMEOUT_MS / 1000} s. Try a faster model in Settings.`)
+      throw new GeminiError(`${model} didn't answer within ${Math.round(timeoutMs / 1000)} s`, true)
     }
-    throw e
+    throw new GeminiError(`${model}: ${e instanceof Error ? e.message : String(e)}`, true)
   }
   console.log(`gemini ${model}: HTTP ${res.status} after ${Date.now() - started} ms`)
   if (!res.ok) {
     const err = await res.text()
     let msg = err.slice(0, 300)
     try { msg = JSON.parse(err).error.message } catch { /* keep raw */ }
-    throw new Error(res.status === 429 ? `Gemini rate limit reached, will retry. (${msg})` : `Gemini error ${res.status}: ${msg}`)
+    // Overloaded, out of quota, or no such model: another model may work. Bad key or bad request: it won't.
+    const retriable = [404, 429, 500, 502, 503, 504].includes(res.status)
+    throw new GeminiError(`${model} error ${res.status}: ${msg}`, retriable)
   }
   const data = await res.json()
   const text = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('')
-  if (!text) throw new Error(`Gemini returned no content (${data?.candidates?.[0]?.finishReason ?? 'unknown'})`)
+  if (!text) throw new GeminiError(`${model} returned no content (${data?.candidates?.[0]?.finishReason ?? 'unknown'})`, true)
   return JSON.parse(text) as AiResult
+}
+
+/** Tries the user's model, then the fallbacks, until one answers or the time budget runs out. */
+async function callGeminiWithFallback(apiKey: string, model: string, language: string, context: string, parts: unknown[]) {
+  const deadline = Date.now() + GEMINI_BUDGET_MS
+  const models = [...new Set([model, ...FALLBACK_MODELS])]
+  const failures: string[] = []
+  for (const m of models) {
+    const left = deadline - Date.now()
+    if (left < 5_000) break
+    try {
+      return await callGemini(apiKey, m, language, context, parts, Math.min(GEMINI_ATTEMPT_MS, left))
+    } catch (e) {
+      if (!(e instanceof GeminiError) || !e.retriable) throw e
+      console.log(`falling back: ${e.message}`)
+      failures.push(e.message)
+    }
+  }
+  throw new Error(`Gemini is busy right now, will retry. (${failures.join(' | ')})`)
 }
 
 // ---------- context + refs ----------
@@ -368,7 +401,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     }
 
     const { context, idOf } = buildContext(await loadItems(db))
-    const ai = await callGemini(apiKey, model, language, context, parts)
+    const ai = await callGeminiWithFallback(apiKey, model, language, context, parts)
 
     const actions = normalizeAll(ai.actions ?? [], idOf)
     const reviewOptions = (ai.review?.options ?? [])
@@ -405,7 +438,8 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     if (saveErr) throw new Error(`Could not save the result: ${saveErr.message}`)
     return { status: update.status, summary: update.summary }
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
+    // Supabase errors are plain objects with a message, not Error instances.
+    const message = e instanceof Error ? e.message : (e as { message?: string })?.message ?? JSON.stringify(e)
     await db.from('entries').update({ status: 'error', error: message, attempts: (entry.attempts ?? 0) + 1 }).eq('id', entry.id)
     throw e
   }
@@ -462,6 +496,6 @@ Deno.serve(async (req) => {
     const result = typeof choose === 'number' ? await chooseOption(db, entry_id, choose) : await processEntry(db, entry_id)
     return json(result)
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    return json({ error: e instanceof Error ? e.message : (e as { message?: string })?.message ?? JSON.stringify(e) }, 500)
   }
 })
