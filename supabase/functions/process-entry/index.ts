@@ -1,4 +1,4 @@
-// Organizes a raw capture (text or voice) into tasks / ideas / others using Gemini.
+// Organizes a raw capture (text or voice) into projects and their sub-items using Gemini.
 //
 // POST { entry_id }                     -> process a pending entry
 // POST { entry_id, choose: <index> }    -> apply the option the user picked for an entry in review
@@ -28,7 +28,6 @@ interface AiAction {
   ref?: string | null
   temp_id?: string | null
   parent_ref?: string | null
-  category?: 'task' | 'idea' | 'other' | null
   title?: string | null
   description?: string | null
   detail?: string | null
@@ -40,7 +39,6 @@ interface Action {
   item_id?: string | null
   temp_id?: string | null
   parent_id?: string | null // real id, or "temp:<temp_id>"
-  category?: 'task' | 'idea' | 'other' | null
   title?: string | null
   description?: string | null
   detail?: string | null
@@ -62,7 +60,6 @@ interface AiResult {
 interface ItemRow {
   id: string
   parent_id: string | null
-  category: string
   title: string
   description: string | null
   status: string
@@ -88,7 +85,6 @@ const actionSchema = {
     ref: { type: 'STRING', nullable: true, description: 'Existing item ref (e.g. "i3") or a temp_id created earlier in this answer' },
     temp_id: { type: 'STRING', nullable: true, description: 'For create: an id like "new1" so later actions can reference this new item' },
     parent_ref: { type: 'STRING', nullable: true, description: 'For create: ref or temp_id of the macro item this belongs under' },
-    category: { type: 'STRING', enum: ['task', 'idea', 'other'], nullable: true },
     title: { type: 'STRING', nullable: true },
     description: { type: 'STRING', nullable: true },
     detail: { type: 'STRING', nullable: true },
@@ -135,22 +131,17 @@ function systemPrompt(language: string) {
 You are the organizer behind "braindump", a zero-friction note app. The user dumps quick, messy thoughts (typed or spoken). You turn each dump into clean, organized changes to their list of items.
 
 How the list works:
-- The list is organized in PROJECTS: the big things in the user's life (an app they are building, a trip, a move, work, health, the house). A project holds its related tasks and ideas as sub-items.
+- The list is organized in PROJECTS: the big things in the user's life (an app they are building, a trip, a move, work, health, the house). A project holds everything related to it (things to do, ideas, possibilities) as sub-items. There are no types or categories: every item is just an item.
 - Anything related to an existing project goes INSIDE it: create a sub-item with parent_ref = the project. Never create a top-level item for something that belongs to an existing project. Match by meaning ("the app", "braindump", "my app" all point to the braindump project if it is the only app).
-- A new big thing becomes a new top-level project (category "other", give it a temp_id); its concrete tasks and ideas go under it.
+- A new big thing becomes a new top-level project (give it a temp_id); everything concrete about it goes under it.
 - When the user names a project ("my project X", "for X", "in the X app") and no open item is that project, CREATE the project first and put the thought inside it, in the same answer. Do not ask about it.
 - A small standalone thing that belongs to no project (call the dentist, buy milk) is created at the top level.
 - Sub-items can have their own sub-items (a feature with its steps).
-- Examples: "for braindump I need to fix the login" -> create task "Fix the login" under the braindump project. "braindump could have a desktop version" -> create idea "Desktop version" under it. "the trip: book the hotel and renew the passport" -> two tasks under the trip. "There's my project called Braindump; I'd like a desktop app for it" with no Braindump item yet -> create project "Braindump" (temp_id "new1"), then create idea "Create a desktop app" with parent_ref "new1".
-
-Kinds (category):
-- task: something to do; it can be finished.
-- idea: a possibility the user might do or build (a feature, an experiment, a plan to consider).
-- other: a project, or anything else worth keeping (facts, references, reflections).
+- Examples: "for braindump I need to fix the login" -> create "Fix the login" under the braindump project. "braindump could have a desktop version" -> create "Desktop version" under it. "the trip: book the hotel and renew the passport" -> two sub-items under the trip. "There's my project called Braindump; I'd like a desktop app for it" with no Braindump item yet -> create project "Braindump" (temp_id "new1"), then create "Create a desktop app" with parent_ref "new1".
 
 Actions you can take:
-- create: a new item. Give category, a short clear title (max ~60 chars; tasks start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set parent_ref to put it inside a project or item. Give temp_id if a later action in this answer refers to it.
-- add_detail: a NOTE on an existing item: pure information or context that is not a task or an idea (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
+- create: a new item. Give a short clear title (max ~60 chars; things to do start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set parent_ref to put it inside a project or item. Give temp_id if a later action in this answer refers to it.
+- add_detail: a NOTE on an existing item: pure information or context that is not something to do or an idea (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
 - complete: the user says an item is finished/done/achieved. Set ref.
 - drop: the user gave up / cancelled / won't do it anymore. Set ref.
 - reopen: a done or dropped item is relevant again. Set ref.
@@ -158,7 +149,7 @@ Actions you can take:
 
 Rules:
 - Never duplicate: if the thought matches an existing item, add a note to it or put new sub-items under it instead of creating a twin. Match by meaning, not by exact words; the user's wording will vary.
-- One dump can contain several thoughts: return one action per thought, in order. SPLIT lists: when the user lists several things ("things to improve: A, B and C", "I need to X, Y and Z"), create one item per thing (each its own task or idea, under the right project), never one item that packs the list into its title or description.
+- One dump can contain several thoughts: return one action per thought, in order. SPLIT lists: when the user lists several things ("things to improve: A, B and C", "I need to X, Y and Z"), create one item per thing (each its own item, under the right project), never one item that packs the list into its title or description.
 - Never invent facts the user did not say. Remove filler ("oh yeah", "hmm", swearing) and fix grammar.
 - Done/dropped items listed as history can still be referenced (e.g. reopen, or add a detail after the fact).
 - Prefer acting over asking. Only ask when you truly cannot tell what the user means.
@@ -178,7 +169,7 @@ async function callGemini(apiKey: string, model: string, language: string, conte
     contents: [
       {
         role: 'user',
-        parts: [{ text: `Current items (ref | category | status | title | description | parent ref), with latest details indented:\n${context}\n\nNew dump follows.` }, ...parts,
+        parts: [{ text: `Current items (ref | status | title | description | parent ref), with latest details indented:\n${context}\n\nNew dump follows.` }, ...parts,
           { text: `Reminder: ${languageRule(language)}` }],
       },
     ],
@@ -221,7 +212,7 @@ async function loadItems(db: SupabaseClient) {
   const since = new Date(Date.now() - 45 * 24 * 3600 * 1000).toISOString()
   const { data, error } = await db
     .from('items')
-    .select('id,parent_id,category,title,description,status,completed_at')
+    .select('id,parent_id,title,description,status,completed_at')
     .or(`status.eq.open,completed_at.gte.${since}`)
     .order('created_at', { ascending: true })
     .limit(400)
@@ -256,7 +247,7 @@ function buildContext({ items, details }: Awaited<ReturnType<typeof loadItems>>)
     const desc = (it.description ?? '').replace(/\s+/g, ' ').slice(0, 160)
     const parent = it.parent_id ? refOf.get(it.parent_id) ?? '' : ''
     const extra = (details.get(it.id) ?? []).map((d) => `\n    - ${d.replace(/\s+/g, ' ').slice(0, 120)}`).join('')
-    return `${refOf.get(it.id)} | ${it.category} | ${it.status} | ${it.title} | ${desc} | ${parent}${extra}`
+    return `${refOf.get(it.id)} | ${it.status} | ${it.title} | ${desc} | ${parent}${extra}`
   })
   return { context: lines.join('\n') || '(no items yet)', idOf }
 }
@@ -285,9 +276,9 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): 
   }
   const title = clampTitle(a.title)
   if (a.type === 'create') {
-    if (!title || !a.category) return null
+    if (!title) return null
     if (a.temp_id) temps.add(a.temp_id)
-    return { type: 'create', temp_id: a.temp_id ?? null, parent_id: resolve(a.parent_ref), category: a.category, title, description: a.description ?? null }
+    return { type: 'create', temp_id: a.temp_id ?? null, parent_id: resolve(a.parent_ref), title, description: a.description ?? null }
   }
   const itemId = resolve(a.ref)
   if (!itemId) return null
@@ -314,7 +305,7 @@ async function applyActions(db: SupabaseClient, entryId: string, actions: Action
       case 'create': {
         const res = await db
           .from('items')
-          .insert({ category: a.category, title: a.title, description: a.description, parent_id: real(a.parent_id) })
+          .insert({ title: a.title, description: a.description, parent_id: real(a.parent_id) })
           .select('id')
           .single()
         error = res.error
@@ -401,7 +392,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
       update.status = 'done'
     } else {
       // Nothing usable came back: keep the thought instead of losing it.
-      await applyActions(db, entry.id, [{ type: 'create', category: 'other', title: (update.raw_text as string || 'Note').slice(0, 80), description: null }])
+      await applyActions(db, entry.id, [{ type: 'create', title: (update.raw_text as string || 'Note').slice(0, 80), description: null }])
       update.status = 'done'
       update.summary = ai.summary || 'Saved as a note'
     }
