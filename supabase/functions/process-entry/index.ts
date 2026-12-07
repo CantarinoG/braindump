@@ -43,7 +43,6 @@ interface Action {
   project?: string | null // project name to file a new item under (found or created when applying)
   title?: string | null
   description?: string | null
-  detail?: string | null
 }
 
 interface Review {
@@ -84,14 +83,13 @@ const actionSchema = {
   // "project" is required so small models can't just leave it out; "" means no project.
   required: ['type', 'project'],
   properties: {
-    type: { type: 'STRING', enum: ['create', 'add_detail', 'complete', 'drop', 'reopen', 'update'] },
+    type: { type: 'STRING', enum: ['create', 'complete', 'drop', 'reopen', 'update'] },
     ref: { type: 'STRING', nullable: true, description: 'Existing item ref (e.g. "i3") or a temp_id created earlier in this answer' },
     temp_id: { type: 'STRING', nullable: true, description: 'For create: an id like "new1" so later actions can reference this new item' },
     project: { type: 'STRING', nullable: true, description: 'For create: name of the project this item belongs to, existing or new; it is found or created automatically. Empty string for standalone items, for projects themselves, and for non-create actions.' },
     parent_ref: { type: 'STRING', nullable: true, description: 'For create: ref or temp_id of a specific item to nest under (e.g. a step of a feature). Not needed when project is set.' },
     title: { type: 'STRING', nullable: true },
     description: { type: 'STRING', nullable: true },
-    detail: { type: 'STRING', nullable: true },
   },
 }
 
@@ -125,8 +123,8 @@ const responseSchema = {
 /** The output-language rule. Stated first in the system prompt and again right before the dump: small models drift to English otherwise. */
 function languageRule(language: string) {
   return LANGUAGES[language]
-    ? `OUTPUT LANGUAGE: ${LANGUAGES[language]}. Write every title, description, detail, summary, question and option label in ${LANGUAGES[language]}, even if the dump or the existing items are in another language (translate). Only the transcript keeps the original language.`
-    : 'OUTPUT LANGUAGE: the language of the dump. Write every title, description, detail, summary, question and option label in the same language the user used in this dump, not the language of the instructions or of existing items.'
+    ? `OUTPUT LANGUAGE: ${LANGUAGES[language]}. Write every title, description, summary, question and option label in ${LANGUAGES[language]}, even if the dump or the existing items are in another language (translate). Only the transcript keeps the original language.`
+    : 'OUTPUT LANGUAGE: the language of the dump. Write every title, description, summary, question and option label in the same language the user used in this dump, not the language of the instructions or of existing items.'
 }
 
 function systemPrompt(language: string) {
@@ -139,24 +137,24 @@ How the list works:
 - To put an item inside a project, set "project" to the project's name. If the project exists, use its exact title from the list; match by meaning ("the app", "braindump", "my app" all mean the braindump project if it is the only app). If it does not exist yet, still set "project" to a short name for it (e.g. "Braindump"): the project is created automatically. Never ask whether to create a project.
 - Never create a top-level item for something that belongs to a project.
 - A small standalone thing that belongs to no project (call the dentist, buy milk) is created at the top level.
-- Sub-items can have their own sub-items (a feature with its steps): use parent_ref for that.
+- Everything about an item is a sub-item: things to do, ideas, and also information or changes of plans ("the psychiatrist: leave it for next week" -> create "Leave it for next week" with parent_ref = the psychiatrist item). There are no notes.
+- Sub-items can have their own sub-items (a feature with its steps): use parent_ref to put something inside a specific existing item.
 - Examples: "for braindump I need to fix the login" -> create "Fix the login" with project "Braindump". "There's my project called Braindump; I'd like a desktop app for it" -> create "Create a desktop app" with project "Braindump" (whether or not Braindump exists yet). "the trip to Chile: book the hotel and renew the passport" -> two creates, both with project "Trip to Chile".
 
 Actions you can take:
 - create: a new item. Give a short clear title (max ~60 chars; things to do start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set project to file it inside a project (see above), or parent_ref to nest it under a specific item. Give temp_id if a later action in this answer refers to it.
-- add_detail: a NOTE on an existing item: pure information or context that is not something to do or an idea (a price, a name, a date, a reason, a change of plans). Set ref AND detail: the note itself, one concise, reworded sentence (never leave detail empty).
 - complete: the user says an item is finished/done/achieved. Set ref.
 - drop: the user gave up / cancelled / won't do it anymore. Set ref.
 - reopen: a done or dropped item is relevant again. Set ref.
 - update: rename or rewrite an existing item when the user explicitly corrects it. Set ref plus new title and/or description.
 
 Rules:
-- Never duplicate: if the thought matches an existing item, add a note to it or put new sub-items under it instead of creating a twin. Match by meaning, not by exact words; the user's wording will vary.
+- Never duplicate: if the thought matches an existing item, put new sub-items under it (or update it) instead of creating a twin. Match by meaning, not by exact words; the user's wording will vary.
 - One dump can contain several thoughts: return one action per thought, in order. SPLIT lists: when the user lists several things ("things to improve: A, B and C", "I need to X, Y and Z"), create one item per thing (each its own item, under the right project), never one item that packs the list into its title or description.
 - Never invent facts the user did not say. Remove filler ("oh yeah", "hmm", swearing) and fix grammar.
-- Done/dropped items listed as history can still be referenced (e.g. reopen, or add a detail after the fact).
+- Done/dropped items listed as history can still be referenced (e.g. reopen, or add a sub-item after the fact).
 - Prefer acting over asking. Only ask when you truly cannot tell what the user means.
-- If you are NOT confident (it is unclear which item it refers to, whether it is new or a detail, or whether something was really finished), set confident=false, return actions=[] and fill review with a short question and 2-4 options. Each option is a short label plus the complete list of actions to apply if picked. Include "create as new" style options when relevant.
+- If you are NOT confident (it is unclear which item it refers to, whether it is new or belongs inside another item, or whether something was really finished), set confident=false, return actions=[] and fill review with a short question and 2-4 options. Each option is a short label plus the complete list of actions to apply if picked. Include "create as new" style options when relevant.
 - If confident, set review to null.
 - summary: one short line, in the output language, saying what you did (e.g. in English: "Added 'buy chips' to Groceries").
 - transcript: if the input is audio, a faithful transcription of it; if text, repeat the text.
@@ -186,7 +184,7 @@ async function callGemini(apiKey: string, model: string, language: string, conte
     contents: [
       {
         role: 'user',
-        parts: [{ text: `Current items (ref | status | title | description | parent ref), with latest details indented:\n${context}\n\nNew dump follows.` }, ...parts,
+        parts: [{ text: `Current items (ref | status | title | description | parent ref):\n${context}\n\nNew dump follows.` }, ...parts,
           { text: `Reminder: ${languageRule(language)}` }],
       },
     ],
@@ -254,25 +252,10 @@ async function loadItems(db: SupabaseClient) {
     .limit(400)
   if (error) throw error
   const items = (data ?? []) as ItemRow[]
-  // Latest details help the model match follow-ups ("the friend", "that game") to the right item.
-  const details = new Map<string, string[]>()
-  if (items.length) {
-    const { data: rows } = await db
-      .from('details')
-      .select('item_id,content')
-      .in('item_id', items.filter((i) => i.status === 'open').map((i) => i.id))
-      .order('created_at', { ascending: false })
-      .limit(1000)
-    for (const r of rows ?? []) {
-      const list = details.get(r.item_id) ?? []
-      if (list.length < 3) list.push(r.content)
-      details.set(r.item_id, list)
-    }
-  }
-  return { items, details }
+  return { items }
 }
 
-function buildContext({ items, details }: Awaited<ReturnType<typeof loadItems>>) {
+function buildContext({ items }: Awaited<ReturnType<typeof loadItems>>) {
   const refOf = new Map<string, string>()
   const idOf = new Map<string, string>()
   items.forEach((it, i) => {
@@ -282,8 +265,7 @@ function buildContext({ items, details }: Awaited<ReturnType<typeof loadItems>>)
   const lines = items.map((it) => {
     const desc = (it.description ?? '').replace(/\s+/g, ' ').slice(0, 160)
     const parent = it.parent_id ? refOf.get(it.parent_id) ?? '' : ''
-    const extra = (details.get(it.id) ?? []).map((d) => `\n    - ${d.replace(/\s+/g, ' ').slice(0, 120)}`).join('')
-    return `${refOf.get(it.id)} | ${it.status} | ${it.title} | ${desc} | ${parent}${extra}`
+    return `${refOf.get(it.id)} | ${it.status} | ${it.title} | ${desc} | ${parent}`
   })
   return { context: lines.join('\n') || '(no items yet)', idOf }
 }
@@ -327,11 +309,13 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>, s
   }
   const itemId = resolve(a.ref)
   if (!itemId) return null
-  // Small models sometimes pick the right item for a note but leave its text out: fall back to what they
-  // did write, or to the user's own words, rather than dropping the note.
-  const detail = a.type === 'add_detail' ? (a.detail || a.description || a.title || said).trim() : null
-  if (a.type === 'add_detail' && !detail) return null
-  return { type: a.type, item_id: itemId, title, description: a.description ?? null, detail }
+  // There are no notes anymore; if a model still sends one, file it as a sub-item of that item.
+  // Its text may be missing: fall back to what it did write, or to the user's own words.
+  if (a.type === 'add_detail') {
+    const text = clampTitle(a.detail || a.description || a.title || said)
+    return text ? { type: 'create', temp_id: null, parent_id: itemId, project: null, title: text, description: null } : null
+  }
+  return { type: a.type, item_id: itemId, title, description: a.description ?? null }
 }
 
 /** The one open top-level item the dump names (e.g. "no braindump, ..."), if exactly one is named. */
@@ -406,9 +390,6 @@ async function applyActions(db: SupabaseClient, entryId: string, actions: Action
         if (res.data && !parentId) projects.set(projectKey(a.title ?? ''), res.data.id)
         break
       }
-      case 'add_detail':
-        ;({ error } = await db.from('details').insert({ item_id: itemId, content: a.detail, entry_id: entryId }))
-        break
       case 'complete':
       case 'drop':
         ;({ error } = await db.from('items').update({ status: a.type === 'complete' ? 'done' : 'dropped', completed_at: now }).eq('id', itemId))
