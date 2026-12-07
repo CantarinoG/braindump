@@ -25,11 +25,7 @@ Dump unorganized thoughts by text or voice. An AI (Gemini) rewords them and file
    npx supabase db push
    npx supabase functions deploy process-entry
    ```
-3. Optional: set a shared Gemini key, used for users who don't add their own in Settings:
-   ```bash
-   npx supabase secrets set GEMINI_API_KEY=<key from aistudio.google.com/apikey>
-   ```
-4. Under **Authentication → URL configuration**, add your GitHub Pages URL to the redirect URLs. To skip email confirmation, turn off **Confirm email** under Authentication → Providers → Email.
+3. Under **Authentication → URL configuration**, add your GitHub Pages URL to the redirect URLs. To skip email confirmation, turn off **Confirm email** under Authentication → Providers → Email.
 
 ### 2. Web app
 
@@ -68,17 +64,52 @@ Add the **braindump** widget to your home screen. Tap 🎤 and it records in the
 - Recordings are 16 kHz mono WAV, recorded by a microphone foreground service (`RecordService`). An invisible activity (`QuickRecordActivity`) starts it, which Android 14+ requires and which also asks for permissions on first use.
 - If you're offline, the recording is kept on the phone. It's uploaded the next time you record or open the app.
 
+### 4. Linux desktop (.deb)
+
+A tray app that records or takes a typed dump from anywhere, through commands you bind to keys yourself.
+
+```sh
+cd desktop && npm ci && npm run dist   # needs ../.env for the Supabase URL/key
+sudo apt install ./release/braindump_*_amd64.deb
+```
+
+Start it once and sign in (`braindump`). After that it lives in the tray; closing the window only hides it.
+
+| Command | What it does |
+| --- | --- |
+| `braindump --press` / `--release` | Bind to one key's press and release: tap to start/stop, or hold to talk and let go to send |
+| `braindump --record` | Toggle recording |
+| `braindump --stop` / `--cancel` | Send / throw away the current recording |
+| `braindump --text` | Open the box to type a dump (Enter sends, Esc closes) |
+| `braindump --show` / `--quit` | Open the app / exit |
+| `braindump --hidden` | Start in the tray without opening the window |
+
+Commands reach the running app over a socket in `$XDG_RUNTIME_DIR`, so key bindings react instantly.
+
+**Sway** (`~/.config/sway/config`):
+
+```
+exec braindump --hidden
+bindsym --no-repeat $mod+Alt+r exec braindump --press
+bindsym --release $mod+Alt+r exec braindump --release
+bindsym $mod+Alt+t exec braindump --text
+for_window [title="^braindump · "] floating enable, sticky enable, move position center
+no_focus [title="^braindump · recording$"]
+```
+
+`--no-repeat` matters: without it a held key keeps re-sending the press. On desktops that only run a command on key press (GNOME, KDE custom shortcuts), bind `braindump --record` instead (tap to start, tap to send).
+
 ## Settings in the app
 
 - **AI language**: same as your input, or always Portuguese / English / Spanish. It also sets the UI language.
 - **Gemini model**: any model id. "Load available models" lists what your key can use, so a discontinued model is easy to replace. The default is `gemini-flash-latest`.
-- **Gemini API key**: optional personal key. Without one, the server's shared key is used.
+- **Gemini API key**: required. Each user pastes their own free key from [Google AI Studio](https://aistudio.google.com/apikey); there is no shared server key.
 
 ## Local development with a local Supabase
 
 ```bash
 npx supabase start                 # runs Postgres/Auth/Storage in Docker and applies migrations
-npx supabase functions serve --env-file supabase/functions/.env   # GEMINI_API_KEY=...
+npx supabase functions serve       # add your Gemini key in the app's Settings
 ```
 
 Point `.env` at `http://127.0.0.1:54321` with the anon key printed by `supabase start`.

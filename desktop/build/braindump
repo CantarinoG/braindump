@@ -1,0 +1,11 @@
+#!/bin/sh
+# Launcher installed as /usr/bin/braindump. Commands for a running app go straight to its socket
+# (fast enough for push-to-talk key bindings); anything else, or no app yet, starts Electron.
+DIR=/opt/braindump
+case "$1" in
+  --press|--release|--record|--stop|--cancel|--text|--show|--quit)
+    ELECTRON_RUN_AS_NODE=1 "$DIR/braindump-app" "$DIR/resources/cli.cjs" "$1" && exit 0
+    [ "$1" = --quit ] || [ "$1" = --release ] || [ "$1" = --stop ] || [ "$1" = --cancel ] && exit 0
+    ;;
+esac
+exec "$DIR/braindump-app" "$@"

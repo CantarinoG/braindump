@@ -18,3 +18,5 @@ supabase/.branches/
 supabase/functions/.env
 deno.lock
 *.tsbuildinfo
+# Linux desktop app build output
+desktop/release/
