@@ -78,6 +78,18 @@ const LANGUAGES: Record<string, string> = {
   es: 'Spanish',
 }
 
+const NO_SPEECH: Record<string, string> = {
+  'pt-BR': 'Nenhuma fala reconhecida no áudio, nada foi criado.',
+  en: 'No speech recognized in the recording, nothing was created.',
+  es: 'No se reconoció ninguna voz en el audio, no se creó nada.',
+}
+
+/** True when there are actual words, ignoring markers like "[silence]", "(inaudível)" or "...". */
+function hasWords(text: string | null | undefined): boolean {
+  const left = (text ?? '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[^\p{L}\p{N}]+/gu, '')
+  return left.length >= 2
+}
+
 const actionSchema = {
   type: 'OBJECT',
   // "project" is required so small models can't just leave it out; "" means no project.
@@ -158,6 +170,7 @@ Rules:
 - If confident, set review to null.
 - summary: one short line, in the output language, saying what you did (e.g. in English: "Added 'buy chips' to Groceries").
 - transcript: if the input is audio, a faithful transcription of it; if text, repeat the text.
+- If the audio has no intelligible speech (silence, noise, a few unclear sounds), set transcript to "" and actions to [], and do not ask: never invent a thought or create an item about the empty recording.
 - Titles are clean rewrites, never a copy of the raw dump.
 - ${languageRule(language)}`
 }
@@ -462,6 +475,19 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     const ai = await callGeminiWithFallback(apiKey, model, language, context, parts)
     console.log(`actions: ${JSON.stringify(ai.actions)}`)
 
+    // A recording with no recognizable speech (and nothing typed with it) creates nothing,
+    // even if the model made something up about the "empty audio".
+    if (entry.audio_path && !hasWords(ai.transcript) && !hasWords(entry.raw_text)) {
+      await db.storage.from('captures').remove([entry.audio_path])
+      const { error: saveErr } = await db.from('entries').update({
+        status: 'done', raw_text: null, audio_path: null, review: null, error: null,
+        summary: NO_SPEECH[language] ?? NO_SPEECH.en,
+        attempts: (entry.attempts ?? 0) + 1, processed_at: new Date().toISOString(),
+      }).eq('id', entry.id)
+      if (saveErr) throw new Error(`Could not save the result: ${saveErr.message}`)
+      return { status: 'done', summary: NO_SPEECH[language] ?? NO_SPEECH.en }
+    }
+
     const project = mentionedProject(loaded.items, `${entry.raw_text ?? ''} ${ai.transcript ?? ''}`)
     const said = (entry.audio_path ? ai.transcript : entry.raw_text) ?? ''
     const actions = fileUnder(normalizeAll(ai.actions ?? [], idOf, said), project)
@@ -484,11 +510,13 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     } else if (actions.length) {
       await applyActions(db, entry.id, actions)
       update.status = 'done'
-    } else {
+    } else if (hasWords(update.raw_text as string)) {
       // Nothing usable came back: keep the thought instead of losing it.
       await applyActions(db, entry.id, [{ type: 'create', title: (update.raw_text as string || 'Note').slice(0, 80), description: null }])
       update.status = 'done'
       update.summary = ai.summary || 'Saved as a note'
+    } else {
+      update.status = 'done' // nothing said, nothing to save
     }
 
     if (entry.audio_path) {
