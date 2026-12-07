@@ -312,7 +312,7 @@ async function applyActions(db: SupabaseClient, entryId: string, actions: Action
       case 'create': {
         const res = await db
           .from('items')
-          .insert({ category: a.category, title, description: a.description, parent_id: real(a.parent_id) })
+          .insert({ category: a.category, title: a.title, description: a.description, parent_id: real(a.parent_id) })
           .select('id')
           .single()
         error = res.error
