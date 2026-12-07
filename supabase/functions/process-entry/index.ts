@@ -140,12 +140,18 @@ Categories:
 - other: anything else worth keeping (facts, things to remember, reflections, recommendations, quotes).
 
 Actions you can take:
-- create: a new item. Give category, a short clear title (max ~60 chars; tasks start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Use parent_ref to nest it under an existing macro item when it is clearly a part or step of that item (e.g. a sub-task of a project). Give temp_id if a later action in this answer refers to it.
-- add_detail: the user remembered more about an existing item. Set ref and write the detail as one concise, reworded sentence.
+- create: a new item. Give category, a short clear title (max ~60 chars; tasks and steps start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Use parent_ref to make it a STEP of a bigger item (see "Projects and steps"). Give temp_id if a later action in this answer refers to it.
+- add_detail: a NOTE on an existing item: pure information or context that is not something to do (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
 - complete: the user says an item is finished/done/achieved. Set ref.
 - drop: the user gave up / cancelled / won't do it anymore. Set ref.
 - reopen: a done or dropped item is relevant again. Set ref.
 - update: rename or rewrite an existing item when the user explicitly corrects it. Set ref plus new title and/or description.
+
+Projects and steps:
+- Items are often projects (an app, a trip, a move, an event, an idea to build). Things to do for a project are STEPS: create them with parent_ref pointing to the project, never as add_detail.
+- Examples: "for the braindump app I need to fix the login" -> create "Fix the login" with parent_ref = the braindump item. "the trip: book the hotel and renew the passport" -> two steps under the trip.
+- If a dump lists several things to do for something new, create the project first (with temp_id) and then each thing as a step under it.
+- A step can have its own steps. Keep steps short and actionable. Notes (add_detail) are only for information that is not an action.
 
 Rules:
 - Strongly prefer attaching new information to an existing related item (add_detail) over creating duplicates. Match by meaning, not by exact words; the user's wording will vary.
