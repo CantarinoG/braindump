@@ -28,6 +28,7 @@ interface AiAction {
   ref?: string | null
   temp_id?: string | null
   parent_ref?: string | null
+  project?: string | null
   title?: string | null
   description?: string | null
   detail?: string | null
@@ -39,6 +40,7 @@ interface Action {
   item_id?: string | null
   temp_id?: string | null
   parent_id?: string | null // real id, or "temp:<temp_id>"
+  project?: string | null // project name to file a new item under (found or created when applying)
   title?: string | null
   description?: string | null
   detail?: string | null
@@ -84,7 +86,8 @@ const actionSchema = {
     type: { type: 'STRING', enum: ['create', 'add_detail', 'complete', 'drop', 'reopen', 'update'] },
     ref: { type: 'STRING', nullable: true, description: 'Existing item ref (e.g. "i3") or a temp_id created earlier in this answer' },
     temp_id: { type: 'STRING', nullable: true, description: 'For create: an id like "new1" so later actions can reference this new item' },
-    parent_ref: { type: 'STRING', nullable: true, description: 'For create: ref or temp_id of the macro item this belongs under' },
+    project: { type: 'STRING', nullable: true, description: 'For create: name of the project this item belongs to, existing or new. It is found or created automatically. Null for standalone items and for projects themselves.' },
+    parent_ref: { type: 'STRING', nullable: true, description: 'For create: ref or temp_id of a specific item to nest under (e.g. a step of a feature). Not needed when project is set.' },
     title: { type: 'STRING', nullable: true },
     description: { type: 'STRING', nullable: true },
     detail: { type: 'STRING', nullable: true },
@@ -132,15 +135,14 @@ You are the organizer behind "braindump", a zero-friction note app. The user dum
 
 How the list works:
 - The list is organized in PROJECTS: the big things in the user's life (an app they are building, a trip, a move, work, health, the house). A project holds everything related to it (things to do, ideas, possibilities) as sub-items. There are no types or categories: every item is just an item.
-- Anything related to an existing project goes INSIDE it: create a sub-item with parent_ref = the project. Never create a top-level item for something that belongs to an existing project. Match by meaning ("the app", "braindump", "my app" all point to the braindump project if it is the only app).
-- A new big thing becomes a new top-level project (give it a temp_id); everything concrete about it goes under it.
-- When the user names a project ("my project X", "for X", "in the X app") and no open item is that project, CREATE the project first and put the thought inside it, in the same answer. Do not ask about it.
+- To put an item inside a project, set "project" to the project's name. If the project exists, use its exact title from the list; match by meaning ("the app", "braindump", "my app" all mean the braindump project if it is the only app). If it does not exist yet, still set "project" to a short name for it (e.g. "Braindump"): the project is created automatically. Never ask whether to create a project.
+- Never create a top-level item for something that belongs to a project.
 - A small standalone thing that belongs to no project (call the dentist, buy milk) is created at the top level.
-- Sub-items can have their own sub-items (a feature with its steps).
-- Examples: "for braindump I need to fix the login" -> create "Fix the login" under the braindump project. "braindump could have a desktop version" -> create "Desktop version" under it. "the trip: book the hotel and renew the passport" -> two sub-items under the trip. "There's my project called Braindump; I'd like a desktop app for it" with no Braindump item yet -> create project "Braindump" (temp_id "new1"), then create "Create a desktop app" with parent_ref "new1".
+- Sub-items can have their own sub-items (a feature with its steps): use parent_ref for that.
+- Examples: "for braindump I need to fix the login" -> create "Fix the login" with project "Braindump". "There's my project called Braindump; I'd like a desktop app for it" -> create "Create a desktop app" with project "Braindump" (whether or not Braindump exists yet). "the trip to Chile: book the hotel and renew the passport" -> two creates, both with project "Trip to Chile".
 
 Actions you can take:
-- create: a new item. Give a short clear title (max ~60 chars; things to do start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set parent_ref to put it inside a project or item. Give temp_id if a later action in this answer refers to it.
+- create: a new item. Give a short clear title (max ~60 chars; things to do start with a verb), and description (1-2 clean sentences with the useful content, or null if the title says it all). Set project to file it inside a project (see above), or parent_ref to nest it under a specific item. Give temp_id if a later action in this answer refers to it.
 - add_detail: a NOTE on an existing item: pure information or context that is not something to do or an idea (a price, a name, a date, a reason). Set ref and write it as one concise, reworded sentence.
 - complete: the user says an item is finished/done/achieved. Set ref.
 - drop: the user gave up / cancelled / won't do it anymore. Set ref.
@@ -300,6 +302,11 @@ function clampTitle(title: string | null | undefined): string | null {
   return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '')}…`
 }
 
+/** Loose key for matching project names: case, accents and spacing don't matter. */
+function projectKey(name: string) {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
 function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): Action | null {
   const resolve = (ref?: string | null) => {
     if (!ref) return null
@@ -311,7 +318,11 @@ function normalize(a: AiAction, idOf: Map<string, string>, temps: Set<string>): 
   if (a.type === 'create') {
     if (!title) return null
     if (a.temp_id) temps.add(a.temp_id)
-    return { type: 'create', temp_id: a.temp_id ?? null, parent_id: resolve(a.parent_ref), title, description: a.description ?? null }
+    const parent_id = resolve(a.parent_ref)
+    const project = parent_id ? null : clampTitle(a.project)
+    // A project's own create sometimes names itself as its project: that just means top level.
+    const ownProject = project && projectKey(project) === projectKey(title)
+    return { type: 'create', temp_id: a.temp_id ?? null, parent_id, project: ownProject ? null : project, title, description: a.description ?? null }
   }
   const itemId = resolve(a.ref)
   if (!itemId) return null
@@ -331,18 +342,39 @@ async function applyActions(db: SupabaseClient, entryId: string, actions: Action
   const real = (id?: string | null) => (id?.startsWith('temp:') ? temps.get(id.slice(5)) ?? null : id ?? null)
   const now = new Date().toISOString()
 
+  // Open top-level items by name, so "project" names resolve to existing projects (or ones created just now).
+  const { data: tops, error: topsErr } = await db.from('items').select('id,title').eq('status', 'open').is('parent_id', null)
+  if (topsErr) throw topsErr
+  const projects = new Map((tops ?? []).map((p) => [projectKey(p.title), p.id as string]))
+  async function projectId(name: string) {
+    const key = projectKey(name)
+    if (projects.has(key)) return projects.get(key)!
+    const { data, error } = await db.from('items').insert({ title: name }).select('id').single()
+    if (error) throw error
+    projects.set(key, data.id)
+    return data.id as string
+  }
+
   for (const a of actions) {
     const itemId = real(a.item_id)
     let error
     switch (a.type) {
       case 'create': {
+        const parentId = real(a.parent_id) ?? (a.project ? await projectId(a.project) : null)
+        // Creating a top-level project that already exists (or was just created for another item): reuse it.
+        const existing = !parentId ? projects.get(projectKey(a.title ?? '')) : undefined
+        if (existing) {
+          if (a.temp_id) temps.set(a.temp_id, existing)
+          break
+        }
         const res = await db
           .from('items')
-          .insert({ title: a.title, description: a.description, parent_id: real(a.parent_id) })
+          .insert({ title: a.title, description: a.description, parent_id: parentId })
           .select('id')
           .single()
         error = res.error
         if (res.data && a.temp_id) temps.set(a.temp_id, res.data.id)
+        if (res.data && !parentId) projects.set(projectKey(a.title ?? ''), res.data.id)
         break
       }
       case 'add_detail':
@@ -402,6 +434,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
 
     const { context, idOf } = buildContext(await loadItems(db))
     const ai = await callGeminiWithFallback(apiKey, model, language, context, parts)
+    console.log(`actions: ${JSON.stringify(ai.actions)}`)
 
     const actions = normalizeAll(ai.actions ?? [], idOf)
     const reviewOptions = (ai.review?.options ?? [])
