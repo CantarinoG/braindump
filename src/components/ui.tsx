@@ -44,7 +44,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const show = useCallback<Show>((text, opts = {}) => {
     const id = ++next.current
-    setToasts([{ id, text, kind: opts.kind ?? 'ok', action: opts.action }]))
+    setToasts([{ id, text, kind: opts.kind ?? 'ok', action: opts.action }])
     setTimeout(() => dismiss(id), opts.action ? 5000 : 2800)
   }, [dismiss])
 
