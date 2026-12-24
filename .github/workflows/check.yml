@@ -29,6 +29,8 @@ jobs:
       - run: npx cap sync android
       - run: ./gradlew lintDebug assembleDebug --no-daemon --console=plain
         working-directory: android
+      - if: failure()
+        run: cat android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt || true
       - uses: actions/upload-artifact@v4
         with:
           name: braindump-debug-apk
