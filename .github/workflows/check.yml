@@ -20,6 +20,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle # Maven Central rate-limits runners that download everything each time
       - run: npm ci
       - run: npm run build
         env:
