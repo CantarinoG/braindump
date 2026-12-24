@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">braindump</string>
-    <string name="title_activity_main">braindump</string>
-    <string name="package_name">com.braindump.app</string>
-    <string name="custom_url_scheme">com.braindump.app</string>
+    <string name="app_name" translatable="false">braindump</string>
+    <string name="title_activity_main" translatable="false">braindump</string>
+    <string name="package_name" translatable="false">com.braindump.app</string>
+    <string name="custom_url_scheme" translatable="false">com.braindump.app</string>
     <string name="widget_idle">Dump a thought</string>
     <string name="widget_recording">Recording…\nTap the square to send</string>
     <string name="widget_canceled">Recording canceled</string>
