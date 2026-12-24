@@ -13,6 +13,9 @@ const en = {
   model: 'Gemini model', apiKey: 'Gemini API key', apiKeyHint: 'Required. Create a free key at Google AI Studio and paste it here.', getKey: 'Get a free key', keyNeededTitle: 'One step left: your Gemini key', keyNeededBody: 'braindump uses your own Google AI Studio key to organize your thoughts. It is free and takes a minute.', openSettings: 'Add my key',
   loadModels: 'Load available models', chooseModel: 'Choose from the list', hideModels: 'Hide list', saved: 'Saved', notConfigured: 'Supabase is not configured. Copy .env.example to .env and fill it in.',
   offline: 'Offline: will send when back online',
+  savedCopy: 'No connection. This is your copy from {when}.', noSavedCopy: 'No connection, and nothing is saved on this device yet.',
+  needsConnection: 'No connection, so nothing was changed.', settingsOffline: 'Settings need a connection.',
+  voiceOffline: 'Recording needs a connection. Type it instead and it will be sent later.',
   desktopSignIn: 'Sign in to the app first', openApp: 'Open', typeHint: 'Enter sends, Shift+Enter new line, Esc closes', releaseToSend: 'release to send', stop: 'Send', sentShort: 'Sent',
   clearHistory: 'Clear history', clearDumps: 'Clear', clearConfirm: 'Tap again to erase everything', cleared: 'Erased',
   showPassword: 'Show password', hidePassword: 'Hide password',
@@ -52,6 +55,9 @@ const pt: typeof en = {
   model: 'Modelo Gemini', apiKey: 'Chave da API Gemini', apiKeyHint: 'Obrigatória. Crie uma chave grátis no Google AI Studio e cole aqui.', getKey: 'Pegar uma chave grátis', keyNeededTitle: 'Falta um passo: sua chave Gemini', keyNeededBody: 'O braindump usa a sua própria chave do Google AI Studio para organizar seus pensamentos. É grátis e leva um minuto.', openSettings: 'Adicionar minha chave',
   loadModels: 'Carregar modelos disponíveis', chooseModel: 'Escolher da lista', hideModels: 'Esconder lista', saved: 'Salvo', notConfigured: 'Supabase não configurado. Copie .env.example para .env e preencha.',
   offline: 'Offline: será enviado quando voltar a conexão',
+  savedCopy: 'Sem conexão. Esta é a sua cópia de {when}.', noSavedCopy: 'Sem conexão, e ainda não há nada salvo neste aparelho.',
+  needsConnection: 'Sem conexão, então nada foi alterado.', settingsOffline: 'Os ajustes precisam de conexão.',
+  voiceOffline: 'Gravar precisa de conexão. Digite e será enviado depois.',
   desktopSignIn: 'Entre no app primeiro', openApp: 'Abrir', typeHint: 'Enter envia, Shift+Enter nova linha, Esc fecha', releaseToSend: 'solte para enviar', stop: 'Enviar', sentShort: 'Enviado',
   clearHistory: 'Limpar histórico', clearDumps: 'Limpar', clearConfirm: 'Toque de novo para apagar tudo', cleared: 'Apagado',
   showPassword: 'Mostrar senha', hidePassword: 'Ocultar senha',
@@ -82,6 +88,14 @@ export function strings(language: string): Strings {
   const lang = language === 'auto' ? navigator.language : language
   return lang.toLowerCase().startsWith('pt') ? pt : en
 }
+
+/** A short date and time in the app's language. */
+export const when = (iso: string, language: string) =>
+  new Date(iso).toLocaleString(language === 'auto' ? undefined : language, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** Whether a request failed for lack of a connection (or because the login couldn't be renewed without one). */
+export const isOffline = (e: { message?: string; code?: string }) =>
+  !navigator.onLine || e.code === '42501' || /failed to (fetch|send)|network|load failed/i.test(e.message ?? '')
 
 export const LANGUAGE_OPTIONS = [
   { value: 'auto', label: null },

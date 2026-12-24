@@ -21,6 +21,8 @@ a { color: var(--gold); }
 .stack { display: grid; gap: 10px; }
 .line { display: flex; gap: 8px; align-items: flex-start; }
 .line > span { overflow-wrap: anywhere; }
+.page > .line { margin-bottom: 14px; }
+.page > .notice { margin: -6px 0 16px; }
 
 /* buttons and fields */
 button, input, textarea, select { font: inherit; color: inherit; }

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { Session } from '@supabase/supabase-js'
-import { configured, supabase } from './lib/supabase'
+import { configured, savedUser, supabase } from './lib/supabase'
+import { clearSaved } from './lib/cache'
 import { useData } from './lib/useData'
 import { useRecorder } from './lib/useRecorder'
-import { strings } from './lib/i18n'
+import { fill, strings, when } from './lib/i18n'
 import Auth from './components/Auth'
 import Capture from './components/Capture'
 import { ProjectList, History } from './components/ItemTree'
@@ -22,20 +22,27 @@ function initialTab(): { tab: Tab; voice: boolean } {
 }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null | undefined>(undefined)
+  const [user, setUser] = useState<{ id: string; email: string } | null | undefined>(undefined)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const signedOut = () => { clearSaved(); setUser(null) }
+    // Open right away with the login kept on this device; renewing it can take long, or fail offline.
+    savedUser().then((saved) => { if (saved) setUser((now) => (now === undefined ? saved : now)) })
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (session) setUser({ id: session.user.id, email: session.user.email ?? '' })
+      else if (event === 'SIGNED_OUT') signedOut()
+      // No session at startup: signed out for real only if the login is gone from storage too.
+      else savedUser().then((saved) => (saved ? setUser(saved) : signedOut()))
+    })
     return () => data.subscription.unsubscribe()
   }, [])
 
   if (!configured) return <main className="loading full"><p className="bad">{strings('auto').notConfigured}</p></main>
-  if (session === undefined) return <Splash />
-  if (!session) return <Auth />
+  if (user === undefined) return <Splash />
+  if (!user) return <Auth />
   return (
     <ToastProvider>
-      <Home key={session.user.id} userId={session.user.id} email={session.user.email ?? ''} />
+      <Home key={user.id} userId={user.id} email={user.email} />
     </ToastProvider>
   )
 }
@@ -71,8 +78,14 @@ function Home({ userId, email }: { userId: string; email: string }) {
     <div className="shell">
       <main key={current} className="page">
         <h1>{t[current]}</h1>
-        {!data.loaded && <div className="loading"><Spinner size={28} /></div>}
-        {current === 'dump' && data.loaded && !data.settings.gemini_api_key && (
+        {data.offline && (
+          <p className="line sub notice" role="status">
+            <Icon name="offline" size={18} />
+            <span>{data.savedAt ? fill(t.savedCopy, { when: when(data.savedAt, data.settings.language) }) : t.noSavedCopy}</span>
+          </p>
+        )}
+        {!data.loaded && !data.offline && <div className="loading"><Spinner size={28} /></div>}
+        {current === 'dump' && data.fresh && !data.settings.gemini_api_key && (
           <div className="card bright">
             <h2>{t.keyNeededTitle}</h2>
             <p className="sub">{t.keyNeededBody}</p>
@@ -82,7 +95,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
         {current === 'dump' && <Capture data={data} t={t} mic={mic} />}
         {current === 'projects' && data.loaded && <ProjectList data={data} t={t} />}
         {current === 'history' && data.loaded && <History data={data} t={t} />}
-        {current === 'settings' && data.loaded && <SettingsView data={data} t={t} email={email} />}
+        {current === 'settings' && (data.loaded || data.offline) && <SettingsView key={String(data.fresh)} data={data} t={t} email={email} />}
       </main>
       <div className="dock">
         <nav>

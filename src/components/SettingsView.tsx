@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import type { Data } from '../lib/useData'
 import { invokeProcess } from '../lib/useData'
-import { LANGUAGE_OPTIONS, fill, type Strings } from '../lib/i18n'
+import { LANGUAGE_OPTIONS, fill, isOffline, type Strings } from '../lib/i18n'
 import { supabase } from '../lib/supabase'
 import { Icon } from './icons'
-import { Button, PasswordInput, useToast } from './ui'
+import { Button, PasswordInput, Spinner, useToast } from './ui'
 
 export default function SettingsView({ data, t, email }: { data: Data; t: Strings; email: string }) {
   const [form, setForm] = useState(data.settings)
@@ -30,6 +30,14 @@ export default function SettingsView({ data, t, email }: { data: Data; t: String
     }
   }
 
+  async function signOut() {
+    setSigningOut(true)
+    const { error } = await supabase.auth.signOut()
+    if (!error) return
+    setSigningOut(false)
+    toast(isOffline(error) ? t.needsConnection : error.message, { kind: 'error' })
+  }
+
   async function loadModels() {
     setLoadingModels(true)
     try {
@@ -46,7 +54,7 @@ export default function SettingsView({ data, t, email }: { data: Data; t: String
 
   return (
     <section>
-      <form onSubmit={save}>
+      {!data.fresh ? (data.offline ? <p className="sub">{t.settingsOffline}</p> : <div className="loading"><Spinner size={28} /></div>) : <form onSubmit={save}>
         <div>
           <label htmlFor="language">{t.language}</label>
           <select id="language" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
@@ -88,10 +96,10 @@ export default function SettingsView({ data, t, email }: { data: Data; t: String
           </small>
         </div>
         <Button className="btn main wide" loading={saving} disabled={!dirty}>{t.save}</Button>
-      </form>
+      </form>}
       <div className="account">
         <span className="sub">{email}</span>
-        <Button className="btn" loading={signingOut} onClick={async () => { setSigningOut(true); await supabase.auth.signOut() }}>
+        <Button className="btn" loading={signingOut} onClick={signOut}>
           <Icon name="logout" size={18} />{t.signOut}
         </Button>
       </div>

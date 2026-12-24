@@ -12,6 +12,7 @@ Dump unorganized thoughts by text or voice. An AI (Gemini) rewords them and file
 2. The `braindump-process-entry` edge function sends it to Gemini along with your current items. Gemini answers with actions: `create`, `add_detail`, `complete`, `drop`, `reopen` or `update`.
 3. If Gemini isn't confident, the entry becomes a **review card** with options, and one tap applies one.
 4. Entries that fail (offline, rate limit) are retried automatically the next time the app is opened or focused.
+5. The phone and Linux apps keep a copy of your projects, history and recent dumps on the device, so you can read them without a connection. Typed dumps wait on the device and are sent later; other changes need a connection. Signing out erases the copy. It never includes your Gemini key.
 
 ## Setup
 

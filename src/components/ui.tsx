@@ -66,6 +66,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   )
 }
 
+/** Waits for a change to be saved, then runs `done`; if it couldn't be, says why. */
+export function useAttempt() {
+  const toast = useToast()
+  return (saving: Promise<void>, done?: () => void) => {
+    saving.then(done, (e) => toast(e instanceof Error ? e.message : String(e), { kind: 'error' }))
+  }
+}
+
 /** A destructive "erase everything" button: the first tap arms it, a second tap within 3s runs it. */
 export function ClearButton({ label, confirm, done, run }: { label: string; confirm: string; done: string; run: () => Promise<void> }) {
   const [armed, setArmed] = useState(false)

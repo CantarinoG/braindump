@@ -4,7 +4,7 @@ import type { Mic } from '../lib/useRecorder'
 import type { Strings } from '../lib/i18n'
 import type { Entry } from '../lib/types'
 import { Icon } from './icons'
-import { Button, ClearButton, Spinner, useToast } from './ui'
+import { Button, ClearButton, Spinner, useAttempt, useToast } from './ui'
 
 export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
@@ -75,7 +75,7 @@ export default function Capture({ data, t, mic }: { data: Data; t: Strings; mic:
             {e.status === 'error' && (
               <p className="line sub bad">
                 <Icon name="alert" size={18} /><span>{t.failed}: {e.error}</span>
-                <button className="link" onClick={() => data.process(e.id)}>{t.retry}</button>
+                <button className="link" disabled={data.offline} onClick={() => data.process(e.id)}>{t.retry}</button>
               </p>
             )}
           </li>
@@ -88,6 +88,7 @@ export default function Capture({ data, t, mic }: { data: Data; t: Strings; mic:
 function ReviewCard({ entry, data, t }: { entry: Entry; data: Data; t: Strings }) {
   const [picked, setPicked] = useState<number | null>(null)
   const toast = useToast()
+  const attempt = useAttempt()
   async function pick(i: number) {
     setPicked(i)
     try { await data.choose(entry.id, i); toast(entry.review!.options[i].label) }
@@ -101,7 +102,7 @@ function ReviewCard({ entry, data, t }: { entry: Entry; data: Data; t: Strings }
         {entry.review?.options.map((o, i) => (
           <Button key={i} className="btn wide" loading={picked === i} disabled={picked !== null} onClick={() => pick(i)}>{o.label}</Button>
         ))}
-        <button className="btn quiet wide" disabled={picked !== null} onClick={() => data.deleteEntry(entry.id)}>{t.discard}</button>
+        <button className="btn quiet wide" disabled={picked !== null} onClick={() => attempt(data.deleteEntry(entry.id))}>{t.discard}</button>
       </div>
     </div>
   )
