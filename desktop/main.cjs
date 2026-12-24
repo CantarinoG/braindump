@@ -34,7 +34,7 @@ function start() {
   // Hide the text box as soon as it loses focus, like a launcher.
   quick.on('blur', () => quick.hide())
 
-  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 22, height: 22 }))
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png')).resize({ width: 22, height: 22 }))
   tray.setToolTip('braindump')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open braindump', click: () => run('show') },
@@ -68,7 +68,7 @@ function popup(view, { width, height, title }) {
 function showMain() {
   if (!main || main.isDestroyed()) {
     main = new BrowserWindow({
-      width: 520, height: 820, title: 'braindump', icon, autoHideMenuBar: true, backgroundColor: '#0c1118',
+      width: 520, height: 820, title: 'braindump', icon, autoHideMenuBar: true, backgroundColor: '#000000',
       webPreferences: { preload: path.join(__dirname, 'preload.cjs') },
     })
     main.loadFile(path.join(web, 'index.html'))

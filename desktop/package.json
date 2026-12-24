@@ -31,7 +31,8 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "icon.png"
+      "icon.png",
+      "tray.png"
     ],
     "extraResources": [
       {
