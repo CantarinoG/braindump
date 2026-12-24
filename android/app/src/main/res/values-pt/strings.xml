@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_idle">Despeje um pensamento…</string>
-    <string name="widget_recording">Gravando… ■ envia, ✕ cancela</string>
+    <string name="widget_idle">Despeje um pensamento</string>
+    <string name="widget_recording">Gravando…\nToque no quadrado para enviar</string>
     <string name="widget_canceled">Gravação cancelada</string>
     <string name="widget_sending">Enviando…</string>
-    <string name="widget_sent">Enviado ✓ organizando</string>
+    <string name="widget_sent">Enviado, organizando…</string>
     <string name="widget_queued">Salvo, será enviado quando houver conexão</string>
     <string name="widget_sign_in">Abra o braindump e entre primeiro</string>
     <string name="widget_need_mic">É preciso permitir o microfone para gravar</string>
@@ -14,7 +14,7 @@
     <string name="shortcut_text">Digitar pensamento</string>
     <string name="quick_send">Enviar</string>
     <string name="quick_open_app">Abrir o braindump</string>
-    <string name="quick_sent">Enviado ✓ organizando</string>
+    <string name="quick_sent">Enviado, organizando…</string>
     <string name="rec_channel">Gravação</string>
     <string name="rec_recording">Gravando seu pensamento…</string>
     <string name="rec_sending">Enviando…</string>

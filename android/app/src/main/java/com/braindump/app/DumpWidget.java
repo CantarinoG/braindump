@@ -41,7 +41,6 @@ public class DumpWidget extends AppWidgetProvider {
 
         boolean recording = state == RecordService.State.RECORDING;
         v.setImageViewResource(R.id.widget_mic, recording ? R.drawable.ic_stop : R.drawable.ic_mic);
-        v.setInt(R.id.widget_mic, "setBackgroundResource", recording ? R.drawable.widget_mic_bg_on : R.drawable.widget_mic_bg);
         v.setViewVisibility(R.id.widget_cancel, recording ? View.VISIBLE : View.GONE);
 
         // The service is already running in the foreground while recording, so it can take this directly.
