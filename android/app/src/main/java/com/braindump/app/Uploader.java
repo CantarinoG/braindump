@@ -69,7 +69,7 @@ final class Uploader {
         String path = userId + "/" + id + ".wav";
 
         // 1. audio -> private bucket
-        HttpURLConnection up = open(base + "/storage/v1/object/captures/" + path, token, anon, "audio/wav");
+        HttpURLConnection up = open(base + "/storage/v1/object/braindump-captures/" + path, token, anon, "audio/wav");
         up.setRequestProperty("x-upsert", "true");
         up.setFixedLengthStreamingMode(file.length());
         try (InputStream in = new FileInputStream(file); OutputStream out = up.getOutputStream()) {
@@ -81,6 +81,7 @@ final class Uploader {
 
         // 2. entry row (idempotent on id)
         HttpURLConnection ins = open(base + "/rest/v1/entries", token, anon, "application/json");
+        ins.setRequestProperty("Content-Profile", "braindump"); // the schema of braindump's tables
         ins.setRequestProperty("Prefer", "resolution=ignore-duplicates,return=minimal");
         write(ins, new JSONObject().put("id", id).put("audio_path", path));
         check(ins, "save");
@@ -101,6 +102,7 @@ final class Uploader {
         }
 
         HttpURLConnection ins = open(base + "/rest/v1/entries", token, anon, "application/json");
+        ins.setRequestProperty("Content-Profile", "braindump"); // the schema of braindump's tables
         ins.setRequestProperty("Prefer", "resolution=ignore-duplicates,return=minimal");
         write(ins, new JSONObject().put("id", id).put("raw_text", new String(bytes, StandardCharsets.UTF_8)));
         check(ins, "save");
@@ -111,8 +113,8 @@ final class Uploader {
     /** Organize now; if this fails the app retries pending entries when opened. */
     private static void organize(String base, String token, String anon, String id) {
         try {
-            HttpURLConnection fn = open(base + "/functions/v1/process-entry", token, anon, "application/json");
-            fn.setReadTimeout(130000); // longer than process-entry's 110 s Gemini timeout
+            HttpURLConnection fn = open(base + "/functions/v1/braindump-process-entry", token, anon, "application/json");
+            fn.setReadTimeout(130000); // longer than the organizer's 110 s Gemini timeout
             write(fn, new JSONObject().put("entry_id", id));
             fn.getResponseCode();
             fn.disconnect();

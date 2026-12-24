@@ -6,8 +6,13 @@
 //
 // Runs with the caller's JWT, so row level security scopes every read and write to that user.
 
-import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
+import { createClient, type SupabaseClient as Client } from 'jsr:@supabase/supabase-js@2'
 import { encodeBase64 } from 'jsr:@std/encoding@1/base64'
+
+// The project is shared with other apps: braindump's tables are in their own schema.
+// deno-lint-ignore no-explicit-any
+type SupabaseClient = Client<any, any, any>
+const BUCKET = 'braindump-captures'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -461,7 +466,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
 
     const parts: unknown[] = []
     if (entry.audio_path) {
-      const { data: blob, error } = await db.storage.from('captures').download(entry.audio_path)
+      const { data: blob, error } = await db.storage.from(BUCKET).download(entry.audio_path)
       if (error || !blob) throw new Error(`Could not load the recording: ${error?.message ?? 'missing'}`)
       const mimeType = (blob.type || 'audio/webm').split(';')[0]
       parts.push({ inlineData: { mimeType, data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) } })
@@ -478,7 +483,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     // A recording with no recognizable speech (and nothing typed with it) creates nothing,
     // even if the model made something up about the "empty audio".
     if (entry.audio_path && !hasWords(ai.transcript) && !hasWords(entry.raw_text)) {
-      await db.storage.from('captures').remove([entry.audio_path])
+      await db.storage.from(BUCKET).remove([entry.audio_path])
       const { error: saveErr } = await db.from('entries').update({
         status: 'done', raw_text: null, audio_path: null, review: null, error: null,
         summary: NO_SPEECH[language] ?? NO_SPEECH.en,
@@ -520,7 +525,7 @@ async function processEntry(db: SupabaseClient, entryId: string) {
     }
 
     if (entry.audio_path) {
-      await db.storage.from('captures').remove([entry.audio_path])
+      await db.storage.from(BUCKET).remove([entry.audio_path])
       update.audio_path = null
     }
     const { error: saveErr } = await db.from('entries').update(update).eq('id', entry.id)
@@ -573,6 +578,7 @@ Deno.serve(async (req) => {
     const auth = req.headers.get('Authorization')
     if (!auth) return json({ error: 'Not signed in' }, 401)
     const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+      db: { schema: 'braindump' },
       global: { headers: { Authorization: auth } },
       auth: { persistSession: false },
     })

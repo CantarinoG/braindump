@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { supabase } from './supabase'
+import { BUCKET, ORGANIZER, SCHEMA, supabase } from './supabase'
 import type { Entry, Item, Settings } from './types'
 
 const DEFAULT_SETTINGS: Settings = { language: 'auto', model: 'gemini-flash-latest', gemini_api_key: null }
@@ -15,7 +15,7 @@ function writeOutbox(list: Outgoing[]) {
 }
 
 export async function invokeProcess(body: Record<string, unknown>) {
-  const { data, error } = await supabase.functions.invoke('process-entry', { body })
+  const { data, error } = await supabase.functions.invoke(ORGANIZER, { body })
   if (error) {
     let message = error.message
     try { message = (await error.context.json()).error ?? message } catch { /* not json */ }
@@ -29,7 +29,7 @@ export async function uploadAudio(userId: string, audio: Blob): Promise<string> 
   const id = crypto.randomUUID()
   const ext = audio.type.includes('wav') ? 'wav' : audio.type.includes('mp4') ? 'm4a' : 'webm'
   const path = `${userId}/${id}.${ext}`
-  const up = await supabase.storage.from('captures').upload(path, audio, { contentType: audio.type })
+  const up = await supabase.storage.from(BUCKET).upload(path, audio, { contentType: audio.type })
   if (up.error) throw up.error
   const { error } = await supabase.from('entries').insert({ id, audio_path: path })
   if (error) throw error
@@ -96,8 +96,8 @@ export function useData(userId: string) {
     flushOutbox()
     const channel = supabase
       .channel(`braindump-${userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => load())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'entries' }, () => load())
+      .on('postgres_changes', { event: '*', schema: SCHEMA, table: 'items' }, () => load())
+      .on('postgres_changes', { event: '*', schema: SCHEMA, table: 'entries' }, () => load())
       .subscribe()
     const onFocus = () => { load().then(retryStuck); flushOutbox() }
     window.addEventListener('focus', onFocus)
@@ -176,7 +176,7 @@ export function useData(userId: string) {
     const audio = entries.filter((e) => (e.status === 'done' || e.status === 'error') && e.audio_path).map((e) => e.audio_path!)
     setEntries((list) => list.filter((e) => e.status !== 'done' && e.status !== 'error'))
     const { error } = await supabase.from('entries').delete().in('status', ['done', 'error'])
-    if (audio.length) await supabase.storage.from('captures').remove(audio)
+    if (audio.length) await supabase.storage.from(BUCKET).remove(audio)
     if (error) { load(); throw error }
   }, [entries, load])
 
