@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
-import { Icon, type IconName } from './icons'
+import { Icon } from './icons'
 
 export function Spinner({ size = 18 }: { size?: number }) {
   return <span className="spinner" style={{ width: size, height: size }} role="status" aria-label="…" />
@@ -30,13 +30,11 @@ export function PasswordInput({ showLabel, hideLabel, ...rest }: InputHTMLAttrib
 
 // ---------- toasts ----------
 
-interface Toast { id: number; text: string; kind: 'ok' | 'error' | 'info'; action?: { label: string; run: () => void } }
+interface Toast { id: number; text: string; kind: 'ok' | 'error'; action?: { label: string; run: () => void } }
 type Show = (text: string, opts?: { kind?: Toast['kind']; action?: Toast['action'] }) => void
 
 const ToastContext = createContext<Show>(() => {})
 export const useToast = () => useContext(ToastContext)
-
-const toastIcon: Record<Toast['kind'], IconName> = { ok: 'check', error: 'alert', info: 'check' }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -46,7 +44,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const show = useCallback<Show>((text, opts = {}) => {
     const id = ++next.current
-    setToasts((list) => [...list.slice(-2), { id, text, kind: opts.kind ?? 'ok', action: opts.action }])
+    setToasts([{ id, text, kind: opts.kind ?? 'ok', action: opts.action }]))
     setTimeout(() => dismiss(id), opts.action ? 5000 : 2800)
   }, [dismiss])
 
@@ -55,11 +53,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.kind}`}>
-            <Icon name={toastIcon[t.kind]} size={18} />
+          <div key={t.id} className="toast">
+            {t.kind === 'error' && <Icon name="alert" size={20} />}
             <span>{t.text}</span>
             {t.action && (
-              <button className="toast-action" onClick={() => { t.action!.run(); dismiss(t.id) }}>{t.action.label}</button>
+              <button onClick={() => { t.action!.run(); dismiss(t.id) }}>{t.action.label}</button>
             )}
           </div>
         ))}
@@ -91,8 +89,8 @@ export function ClearButton({ label, confirm, done, run }: { label: string; conf
     }
   }
   return (
-    <button className={`clear danger ${armed ? 'confirm' : ''}`} onClick={click} disabled={busy}>
-      <Icon name="trash" size={15} />{armed ? confirm : label}
+    <button className={`clear ${armed ? 'bad' : ''}`} onClick={click} disabled={busy}>
+      {armed ? confirm : label}
     </button>
   )
 }

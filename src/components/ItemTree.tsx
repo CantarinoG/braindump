@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { Data } from '../lib/useData'
-import type { Strings } from '../lib/i18n'
+import { fill, type Strings } from '../lib/i18n'
 import type { Item } from '../lib/types'
 import { Icon } from './icons'
 import { ClearButton, useToast } from './ui'
@@ -124,7 +124,7 @@ export function ProjectList({ data, t }: { data: Data; t: Strings }) {
   const roots = data.items
     .filter((i) => i.status === 'open' && isRoot(i))
     .sort((a, b) => (lastActivity.get(b.id) ?? '').localeCompare(lastActivity.get(a.id) ?? ''))
-  if (!roots.length) return <p className="empty">{t.nothing}</p>
+  if (!roots.length) return <p className="sub">{t.nothing}</p>
   const drag = dnd.drag
   return (
     <DragContext.Provider value={dnd}>
@@ -133,7 +133,7 @@ export function ProjectList({ data, t }: { data: Data; t: Strings }) {
           <Icon name="up" size={16} />{t.noProject}
         </div>
       )}
-      <ul className="tree">
+      <ul>
         {roots.map((i) => <ItemCard key={i.id} item={i} data={data} t={t} parent={i.parent_id ? byId.get(i.parent_id) : undefined} />)}
       </ul>
       {drag && <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>{drag.item.title}</div>}
@@ -146,19 +146,18 @@ export function History({ data, t }: { data: Data; t: Strings }) {
   const closed = data.items
     .filter((i) => i.status !== 'open')
     .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))
-  if (!closed.length) return <p className="empty">{t.emptyHistory}</p>
+  if (!closed.length) return <p className="sub">{t.emptyHistory}</p>
   // Deleting an item takes everything under it along, so keep finished items that still hold open steps.
   const hasOpenInside = (id: string): boolean =>
     data.items.some((i) => i.parent_id === id && (i.status === 'open' || hasOpenInside(i.id)))
   const erasable = closed.filter((i) => !hasOpenInside(i.id)).map((i) => i.id)
   return (
     <>
-      {erasable.length > 0 && (
-        <div className="section-head end">
-          <ClearButton label={t.clearHistory} confirm={t.clearConfirm} done={t.cleared} run={() => data.deleteItems(erasable)} />
-        </div>
-      )}
-      <ul className="tree">
+      <div className="section top">
+        <span className="sub">{fill(t.finished, { n: closed.length })}</span>
+        {erasable.length > 0 && <ClearButton label={t.clearHistory} confirm={t.clearConfirm} done={t.cleared} run={() => data.deleteItems(erasable)} />}
+      </div>
+      <ul>
         {closed.map((i) => (
           <ItemCard key={i.id} item={i} data={data} t={t} showSteps={false} parent={i.parent_id ? byId.get(i.parent_id) : undefined} />
         ))}
@@ -169,7 +168,7 @@ export function History({ data, t }: { data: Data; t: Strings }) {
 
 /**
  * One item with everything visible at a glance: description and its sub-items as a checklist of steps.
- * Top-level items render as cards; steps render as compact rows inside their parent's card.
+ * Top-level items render as cards; steps render as compact rows inside their parent's card; history is a plain list.
  */
 function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
   item: Item; data: Data; t: Strings; parent?: Item; depth?: number; showSteps?: boolean
@@ -195,28 +194,26 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
   }
 
   return (
-    <li className={`item ${item.status} ${isStep ? 'step' : 'card'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}`}
+    <li className={`item ${item.status} ${isStep ? 'step' : showSteps ? 'card' : 'past'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}`}
       data-drop={dnd && !closed ? item.id : undefined}>
       <div className="item-row" onPointerDown={dnd && !closed ? (e) => dnd.start(e, item) : undefined}>
         <button
-          className={`check ${item.status}`}
+          className="tick"
           aria-label={closed ? t.reopen : t.markDone}
           onClick={() => changeStatus(closed ? 'open' : 'done')}
         >
-          {item.status === 'done' && <Icon name="check" size={isStep ? 13 : 15} />}
-          {item.status === 'dropped' && <Icon name="close" size={14} />}
+          <i>
+            {item.status === 'done' && <Icon name="check" size={isStep ? 13 : 15} />}
+            {item.status === 'dropped' && <Icon name="close" size={14} />}
+          </i>
         </button>
         <div className="item-main" onClick={() => setMenu(!menu)}>
-          {parent && !isStep && <span className="crumb">{parent.title} ›</span>}
+          {parent && !isStep && <span className="sub">{parent.title}</span>}
           <span className="title">{item.title}</span>
-          {item.description && <span className="desc">{item.description}</span>}
-          {closed && !isStep && (
-            <span className="meta">
-              <span className={`tag ${item.status}`}>{item.status === 'done' ? t.done : t.dropped}</span>
-            </span>
-          )}
+          {item.description && <span className="sub desc">{item.description}</span>}
         </div>
-        <button className={`icon more ${menu ? 'on' : ''}`} aria-label={t.options} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+        {closed && !isStep && <span className="sub result">{item.status === 'done' ? t.done : t.dropped}</span>}
+        <button className="more" aria-label={t.options} aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Icon name="more" size={20} />
         </button>
       </div>
@@ -224,17 +221,17 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
       {menu && <ItemMenu item={item} data={data} t={t} onStatus={changeStatus} onClose={() => setMenu(false)} />}
 
       {steps.length > 0 && (
-        <div className="steps">
+        <>
           {!isStep && (
             <div className="progress" aria-label={`${doneSteps}/${steps.length}`}>
               <span className="bar"><span style={{ width: `${(doneSteps / steps.length) * 100}%` }} /></span>
-              <span className="muted">{doneSteps}/{steps.length}</span>
+              <span className="sub">{doneSteps}/{steps.length}</span>
             </div>
           )}
-          <ul className="tree">
+          <ul className="steps">
             {steps.map((s) => <ItemCard key={s.id} item={s} data={data} t={t} depth={depth + 1} />)}
           </ul>
-        </div>
+        </>
       )}
     </li>
   )
@@ -288,39 +285,34 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
   }
 
   return (
-    <div className="item-body">
+    <div className="menu">
       {editing ? (
-        <div className="edit">
-          <input value={title} onChange={(e) => setTitle(e.target.value)} />
-          <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
-          <div className="row">
-            <button className="primary" onClick={saveEdit}>{t.save}</button>
-            <button className="ghost" onClick={() => setEditing(false)}>{t.cancel}</button>
-          </div>
+        <div className="stack">
+          <input aria-label={t.title} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <textarea aria-label={t.description} placeholder={t.description} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+          <button className="btn main wide" onClick={saveEdit}>{t.save}</button>
+          <button className="btn quiet wide" onClick={() => setEditing(false)}>{t.cancel}</button>
         </div>
       ) : (
         !closed && (
-          <form className="add-inline" onSubmit={submitStep}>
-            <Icon name="plus" size={16} />
-            <input placeholder={t.addStep} value={step} onChange={(e) => setStep(e.target.value)} enterKeyHint="done" />
+          <form onSubmit={submitStep}>
+            <input aria-label={t.addStep} placeholder={t.addStep} value={step} onChange={(e) => setStep(e.target.value)} enterKeyHint="done" />
           </form>
         )
       )}
 
-      <div className="actions">
-        {!editing && <button onClick={() => setEditing(true)}><Icon name="edit" size={16} />{t.edit}</button>}
+      {!editing && <div className="actions">
+        <button onClick={() => setEditing(true)}><Icon name="edit" size={18} />{t.edit}</button>
         {closed
-          ? <button onClick={() => { onStatus('open'); onClose() }}><Icon name="undo" size={16} />{t.reopen}</button>
-          : <button onClick={() => { onStatus('dropped'); onClose() }}><Icon name="close" size={16} />{t.drop}</button>}
-        <select value={item.parent_id ?? ''} aria-label={t.moveTo}
-          onChange={(e) => { data.updateItem(item.id, { parent_id: e.target.value || null }); onClose() }}>
-          <option value="">{t.moveTo}: {t.noProject}</option>
-          {targets.map((p) => <option key={p.id} value={p.id}>{t.moveTo}: {p.title}</option>)}
-        </select>
-        <button className={`danger ${confirmDelete ? 'confirm' : ''}`} onClick={remove}>
-          <Icon name="trash" size={16} />{confirmDelete ? t.deleteConfirm : t.delete}
-        </button>
-      </div>
+          ? <button onClick={() => { onStatus('open'); onClose() }}><Icon name="undo" size={18} />{t.reopen}</button>
+          : <button onClick={() => { onStatus('dropped'); onClose() }}><Icon name="close" size={18} />{t.drop}</button>}
+        <button className="bad" onClick={remove}><Icon name="trash" size={18} />{confirmDelete ? t.sure : t.delete}</button>
+      </div>}
+      {!editing && <select value={item.parent_id ?? ''} aria-label={t.moveTo}
+        onChange={(e) => { data.updateItem(item.id, { parent_id: e.target.value || null }); onClose() }}>
+        <option value="">{t.moveTo}: {t.noProject}</option>
+        {targets.map((p) => <option key={p.id} value={p.id}>{t.moveTo}: {p.title}</option>)}
+      </select>}
     </div>
   )
 }

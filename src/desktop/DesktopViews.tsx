@@ -1,5 +1,6 @@
 // The two small windows of the Linux desktop app: the floating recording pill and the quick text box.
 // Both are driven by commands from desktop/main.cjs (bound to keys by the user, e.g. in sway).
+import { clock } from '../components/Capture'
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { invokeProcess, uploadAudio } from '../lib/useData'
@@ -139,15 +140,14 @@ export function RecorderView() {
     return () => clearInterval(timer)
   }, [state])
 
-  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   return (
     <main className={`pill ${state}`}>
       {state === 'recording' && (
         <>
           <span className="rec-dot" />
-          <span className="pill-text"><strong>{clock}</strong> {holding ? t.releaseToSend : t.recording}</span>
-          <button className="pill-btn send" onClick={stopAndSend} aria-label={t.stop} title={t.stop}><Icon name="send" size={16} /></button>
-          <button className="pill-btn" onClick={cancel} aria-label={t.cancel} title={t.cancel}><Icon name="close" size={16} /></button>
+          <span className="pill-text"><strong>{clock(seconds)}</strong> {holding ? t.releaseToSend : t.recording}</span>
+          <button className="pill-btn main" onClick={stopAndSend} aria-label={t.stop} title={t.stop}><Icon name="up" size={18} /></button>
+          <button className="pill-btn" onClick={cancel} aria-label={t.cancel} title={t.cancel}><Icon name="close" size={18} /></button>
         </>
       )}
       {state === 'sending' && <><Spinner size={16} /><span className="pill-text">{t.sendingAudio}</span></>}
@@ -207,11 +207,11 @@ export function QuickView() {
         }}
       />
       <div className="quick-foot">
-        {status === 'sending' ? <span className="muted working"><Spinner size={14} />{t.processing}</span>
-          : status === 'sent' ? <span className="ok-text"><Icon name="check" size={16} />{t.sentShort}</span>
-          : status ? <span className="error"><Icon name="alert" size={16} />{status}</span>
-          : <span className="muted">{t.typeHint}</span>}
-        <button className="primary" onClick={send} disabled={!text.trim() || status === 'sending'}>{t.send}<Icon name="send" size={16} /></button>
+        {status === 'sending' ? <span className="sub"><Spinner size={14} />{t.processing}</span>
+          : status === 'sent' ? <span className="gold"><Icon name="check" size={16} />{t.sentShort}</span>
+          : status ? <span className="bad"><Icon name="alert" size={16} />{status}</span>
+          : <span className="sub">{t.typeHint}</span>}
+        <button className="btn main" onClick={send} disabled={!text.trim() || status === 'sending'}>{t.send}<Icon name="up" size={18} /></button>
       </div>
     </main>
   )
