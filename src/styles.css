@@ -97,7 +97,7 @@ nav .mic {
 .composer:focus-within { box-shadow: 0 0 0 1px var(--gold); }
 .composer textarea { background: none; border: 0; min-height: 104px; font-size: 18px; }
 .tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 6px 6px 14px; }
-.recording { text-align: center; }
+.card.recording { text-align: center; }
 .big { font-size: 60px; line-height: 1; letter-spacing: 5px; margin: 8px -5px 12px 0; font-variant-numeric: tabular-nums; }
 
 /* recent dumps */
