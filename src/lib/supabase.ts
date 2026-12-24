@@ -30,6 +30,18 @@ const storage: SupportedStorage | undefined = native
     }
   : undefined
 
+/**
+ * Who is signed in on this device, read straight from storage. supabase-js reports nobody when the
+ * login needs renewing and there is no connection, although the login itself is still good.
+ */
+export async function savedUser(): Promise<{ id: string; email: string } | null> {
+  try {
+    const name = `sb-${new URL(url!).hostname.split('.')[0]}-auth-token`
+    const user = JSON.parse((await (storage ?? localStorage).getItem(name)) ?? 'null')?.user
+    return user?.id ? { id: user.id, email: user.email ?? '' } : null
+  } catch { return null }
+}
+
 if (native && url && key) native.configure({ url, anonKey: key })
 
 export const supabase = createClient(url ?? 'http://localhost', key ?? 'missing', {

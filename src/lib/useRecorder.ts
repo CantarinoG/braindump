@@ -33,6 +33,8 @@ export function useRecorder(data: Data, t: Strings, onStart: () => void) {
   }, [recording])
 
   async function start() {
+    // Without a connection it couldn't be sent, and the recording would be lost.
+    if (data.offline) { onStart(); return setError(t.voiceOffline) }
     setError(null)
     setSeconds(0)
     starting.current = true

@@ -3,7 +3,14 @@ import type { Data } from '../lib/useData'
 import { fill, type Strings } from '../lib/i18n'
 import type { Item } from '../lib/types'
 import { Icon } from './icons'
-import { ClearButton, useToast } from './ui'
+import { ClearButton, useAttempt, useToast } from './ui'
+
+/** Undo runs seconds later, so it must act on the data as it is by then. */
+function useLatest(data: Data) {
+  const ref = useRef(data)
+  ref.current = data
+  return ref
+}
 
 const byCreated = (a: Item, b: Item) => a.created_at.localeCompare(b.created_at)
 
@@ -23,6 +30,8 @@ function useDragToMove(data: Data, t: Strings): DragApi {
   const [drag, setDrag] = useState<Drag | null>(null)
   const dragRef = useRef<Drag | null>(null)
   const toast = useToast()
+  const attempt = useAttempt()
+  const latest = useLatest(data)
   const update = (d: Drag | null) => { dragRef.current = d; setDrag(d) }
 
   // Once a touch drag is on, keep the page from scrolling under the finger.
@@ -86,10 +95,9 @@ function useDragToMove(data: Data, t: Strings): DragApi {
       if (ev?.type !== 'pointerup' || d.over === undefined) return
       const previous = item.parent_id
       const target = d.over ? data.items.find((i) => i.id === d.over) : undefined
-      data.updateItem(item.id, { parent_id: d.over })
-      toast(`${t.moveTo}: ${target ? target.title : t.noProject}`, {
-        action: { label: t.undo, run: () => data.updateItem(item.id, { parent_id: previous }) },
-      })
+      attempt(data.updateItem(item.id, { parent_id: d.over }), () => toast(`${t.moveTo}: ${target ? target.title : t.noProject}`, {
+        action: { label: t.undo, run: () => attempt(latest.current.updateItem(item.id, { parent_id: previous })) },
+      }))
     }
     const noMenu = (ev: Event) => ev.preventDefault()
 
@@ -175,6 +183,8 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
 }) {
   const [menu, setMenu] = useState(false)
   const toast = useToast()
+  const attempt = useAttempt()
+  const latest = useLatest(data)
   const dnd = useContext(DragContext)
   const dragging = dnd?.drag?.item.id === item.id
   const over = dnd?.drag?.over === item.id
@@ -188,9 +198,9 @@ function ItemCard({ item, data, t, parent, depth = 0, showSteps = true }: {
 
   function changeStatus(status: Item['status']) {
     const previous = item.status
-    data.setStatus(item.id, status)
     const text = status === 'done' ? t.markedDone : status === 'dropped' ? t.markedDropped : t.reopened
-    toast(`${text}: ${item.title}`, { action: { label: t.undo, run: () => data.setStatus(item.id, previous) } })
+    attempt(data.setStatus(item.id, status), () =>
+      toast(`${text}: ${item.title}`, { action: { label: t.undo, run: () => attempt(latest.current.setStatus(item.id, previous)) } }))
   }
 
   return (
@@ -247,6 +257,7 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
   const [step, setStep] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const toast = useToast()
+  const attempt = useAttempt()
   const closed = item.status !== 'open'
 
   // Where this item can move: any open top-level item except itself (moving under its own sub-items would loop).
@@ -262,14 +273,14 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
       setTimeout(() => setConfirmDelete(false), 3000)
       return
     }
-    data.deleteItem(item.id)
-    toast(`${t.deleted}: ${item.title}`)
+    attempt(data.deleteItem(item.id), () => toast(`${t.deleted}: ${item.title}`))
   }
 
   function saveEdit() {
-    data.updateItem(item.id, { title: title.trim() || item.title, description: description.trim() || null })
-    setEditing(false)
-    toast(t.saved)
+    attempt(data.updateItem(item.id, { title: title.trim() || item.title, description: description.trim() || null }), () => {
+      setEditing(false)
+      toast(t.saved)
+    })
   }
 
   async function submitStep(e: React.FormEvent) {
@@ -309,7 +320,7 @@ function ItemMenu({ item, data, t, onStatus, onClose }: {
         <button className="bad" onClick={remove}><Icon name="trash" size={18} />{confirmDelete ? t.sure : t.delete}</button>
       </div>}
       {!editing && <select value={item.parent_id ?? ''} aria-label={t.moveTo}
-        onChange={(e) => { data.updateItem(item.id, { parent_id: e.target.value || null }); onClose() }}>
+        onChange={(e) => { attempt(data.updateItem(item.id, { parent_id: e.target.value || null })); onClose() }}>
         <option value="">{t.moveTo}: {t.noProject}</option>
         {targets.map((p) => <option key={p.id} value={p.id}>{t.moveTo}: {p.title}</option>)}
       </select>}
