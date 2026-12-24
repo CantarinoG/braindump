@@ -4,6 +4,11 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
+/** The Supabase project is shared with the other Habitlock apps, so everything of braindump's is named after it. */
+export const SCHEMA = 'braindump'
+export const BUCKET = 'braindump-captures'
+export const ORGANIZER = 'braindump-process-entry'
+
 export const configured = Boolean(url && key)
 
 // On Android the session lives in native storage, shared with the home screen widget. Both sides
@@ -28,5 +33,6 @@ const storage: SupportedStorage | undefined = native
 if (native && url && key) native.configure({ url, anonKey: key })
 
 export const supabase = createClient(url ?? 'http://localhost', key ?? 'missing', {
+  db: { schema: SCHEMA },
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: !native, storage },
 })

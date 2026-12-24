@@ -9,7 +9,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 /**
  * Supabase auth storage shared by the web app (through NativeSessionPlugin) and the native widget.
@@ -32,7 +31,12 @@ public final class SessionStore {
     public static void removeItem(Context ctx, String key) { prefs(ctx).edit().remove(key).commit(); }
 
     public static void configure(Context ctx, String url, String anonKey) {
-        prefs(ctx).edit().putString(KEY_URL, url).putString(KEY_ANON, anonKey).commit();
+        SharedPreferences.Editor edit = prefs(ctx).edit().putString(KEY_URL, url).putString(KEY_ANON, anonKey);
+        // A login saved for another Supabase project (before braindump moved) must never be sent to this one.
+        for (String key : prefs(ctx).getAll().keySet()) {
+            if (key.endsWith("-auth-token") && !key.equals(keyFor(url))) edit.remove(key);
+        }
+        edit.commit();
     }
 
     public static String url(Context ctx) { return prefs(ctx).getString(KEY_URL, null); }
@@ -40,10 +44,14 @@ public final class SessionStore {
 
     /** The storage key supabase-js uses for the session ("sb-<ref>-auth-token"). */
     private static String sessionKey(Context ctx) {
-        for (Map.Entry<String, ?> e : prefs(ctx).getAll().entrySet()) {
-            if (e.getKey().endsWith("-auth-token")) return e.getKey();
-        }
-        return null;
+        String url = url(ctx);
+        if (url == null) return null;
+        String key = keyFor(url);
+        return prefs(ctx).contains(key) ? key : null;
+    }
+
+    private static String keyFor(String url) {
+        return "sb-" + java.net.URI.create(url).getHost().split("\\.")[0] + "-auth-token";
     }
 
     public static boolean isSignedIn(Context ctx) {

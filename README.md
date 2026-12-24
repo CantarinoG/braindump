@@ -9,7 +9,7 @@ Dump unorganized thoughts by text or voice. An AI (Gemini) rewords them and file
 ## How it works
 
 1. You type or record a thought. It's saved as an `entry`, and voice goes to a private storage bucket.
-2. The `process-entry` edge function sends it to Gemini along with your current items. Gemini answers with actions: `create`, `add_detail`, `complete`, `drop`, `reopen` or `update`.
+2. The `braindump-process-entry` edge function sends it to Gemini along with your current items. Gemini answers with actions: `create`, `add_detail`, `complete`, `drop`, `reopen` or `update`.
 3. If Gemini isn't confident, the entry becomes a **review card** with options, and one tap applies one.
 4. Entries that fail (offline, rate limit) are retried automatically the next time the app is opened or focused.
 
@@ -17,20 +17,22 @@ Dump unorganized thoughts by text or voice. An AI (Gemini) rewords them and file
 
 ### 1. Supabase
 
-1. Create a free project at [supabase.com](https://supabase.com).
-2. Link it and push the schema and function. The CLI runs through `npx`, so nothing gets installed:
+braindump shares one Supabase project, and so one login, with [Habitlock](https://github.com/CantarinoG/habitlock). Everything it owns is kept apart: tables in the `braindump` schema, recordings in the `braindump-captures` bucket, and the `braindump-process-entry` function. It also works in a project of its own.
+
+1. Create a free project at [supabase.com](https://supabase.com), or use the one you have.
+2. Run `supabase/migrations/20261224000000_braindump.sql` in the SQL editor.
+3. Under **Integrations → Data API → Settings**, add `braindump` to **Exposed schemas**.
+4. Deploy the function. The CLI runs through `npx`, so nothing gets installed:
    ```bash
    npx supabase login
-   npx supabase link --project-ref <your-project-ref>
-   npx supabase db push
-   npx supabase functions deploy process-entry
+   npx supabase functions deploy braindump-process-entry --project-ref <your-project-ref>
    ```
-3. Under **Authentication → URL configuration**, add your GitHub Pages URL to the redirect URLs. To skip email confirmation, turn off **Confirm email** under Authentication → Providers → Email.
+5. Under **Authentication → URL configuration**, add your GitHub Pages URL to the redirect URLs. To skip email confirmation, turn off **Confirm email** under Authentication → Providers → Email.
 
 ### 2. Web app
 
 ```bash
-cp .env.example .env   # fill in the project URL and anon key (Project Settings → API)
+cp .env.example .env   # fill in the project URL and publishable key (Project Settings → API Keys)
 npm install
 npm run dev
 ```
